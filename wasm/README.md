@@ -61,8 +61,10 @@ PYODIDE=... PANIR_WHEEL=... node wasm/test-pyodide.mjs   # Python filters in Pyo
 - **The include step** (1.15: the top-level README) is
   [panclude](https://github.com/ickc/panclude)'s `include` attribute run
   inside the conversion: a code block, raw block or div naming a file
-  gets the file's content after its own, so that every filter after the
-  step sees the content as if the document held it. Off unless named in `options.filters`:
+  gets the file's content after its own, and (1.17) an image alone in its
+  paragraph a div around the paragraph, so that every filter after the
+  step sees the content as if the document held it. A file is read once
+  in a conversion (1.17). Off unless named in `options.filters`:
   `"panclude"`, or `{ type: "panclude", roots: [...] }`; `main`'s `-F
   panclude` (a host's `parse-args` gives `{ type: "json", path:
   "panclude" }`, which libpandoc runs as the step: a host turns only

@@ -9,12 +9,18 @@
    License     : GNU GPL, version 2 or above
 
 panclude, the include step built into libpandoc: the @include@ attribute
-on code blocks and divs, as the Lua filter @panclude.lua@ does it
-(<https://github.com/ickc/panclude>, whose SPEC.md and cases are the
-contract): the file's content appended to the element's own, which isn't
-looked at. With what a Lua filter can't do: it reads only inside its
-/roots/, directories judged after symbolic links are resolved, and knows the
-main reader exactly.
+on code blocks, divs and an image alone in its paragraph, as the Lua
+filter @panclude.lua@ does it (<https://github.com/ickc/panclude>, whose
+SPEC.md and cases are the contract): the file's content appended to the
+element's own, which isn't looked at; for the image, a div made around its
+paragraph, which includes the file. With what a Lua filter can't do: it
+reads only inside its /roots/, directories judged after symbolic links are
+resolved, and knows the main reader exactly.
+
+A file is read once in a conversion (one call of 'panclude'), and parsed
+once for each format it is read as: what was read is kept in the call's own
+'Files', looked up only after the roots are checked for the element, by
+the file's path with its links resolved, and gone when the call returns.
 
 The roots: the main document's directory (its first input file's; the
 working directory for standard input) unless the filter entry names others
@@ -53,7 +59,9 @@ import qualified Data.ByteString.Lazy as BL
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
 import Data.Data (Data, gmapM)
 import Data.Foldable (toList)
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (isPrefixOf)
+import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Monoid (Any (..))
 import qualified Data.Set as Set
@@ -64,11 +72,12 @@ import System.Directory (doesDirectoryExist, getSymbolicLinkTarget, makeAbsolute
 import System.FilePath (isAbsolute, joinPath, normalise, pathSeparator, splitDirectories,
                         takeDirectory, takeDrive, (</>))
 import System.IO.Error (isDoesNotExistError)
-import Text.Pandoc.Class (PandocMonad, report, sandbox)
+import Text.Pandoc.Class (PandocMonad, getMediaBag, report, sandbox, setMediaBag)
 import Text.Pandoc.Definition
 import Text.Pandoc.Error (PandocError (..))
 import Text.Pandoc.Format (formatFromFilePaths, formatName, parseFlavoredFormat)
 import Text.Pandoc.Logging (LogMessage (ScriptingWarning))
+import Text.Pandoc.MediaBag (mediaDirectory)
 import Text.Pandoc.Options (ReaderOptions (..))
 import Text.Pandoc.Readers (Reader (..), getReader)
 import qualified Text.Pandoc.UTF8 as UTF8
@@ -178,13 +187,41 @@ data Ctx = Ctx
   , ctxReal  :: Maybe FilePath  -- ^ its directory, absolute, links resolved (Nothing: a URL)
   , ctxDepth :: Int
   , ctxChain :: Set.Set FilePath -- ^ the files including it, links resolved
+  , ctxPrefix :: T.Text
+    -- ^ what goes in front of its relative paths, so that they name the
+    -- same files from the main document's directory: the directory parts
+    -- of the includes on the way to it, outermost first ("": the main
+    -- document, or a file beside it: nothing is rewritten)
+  , ctxMedia :: Set.Set T.Text
+    -- ^ the names of the media its own reader put in the media bag: no
+    -- paths, so not rewritten
   }
 
 data Env = Env
   { envRoots  :: [FilePath]     -- ^ absolute, links resolved
   , envFormat :: T.Text
   , envReader :: ReaderOptions
+  , envFiles  :: IORef Files
   }
+
+-- | What this conversion has read, by the file's path, absolute, links
+-- resolved ('real', which 'locate' gives only for a path inside the
+-- roots): made by 'panclude' for its one call, so nothing is kept from one
+-- conversion to the next.
+type Files = Map.Map FilePath Entry
+
+-- | A file read: its text or the reason there is none (the same for every
+-- element naming it), and the documents read from it, by format (Nothing:
+-- pandoc can't read it as that), as the reader gave them, their own
+-- includes not done.
+data Entry = Entry
+  { entryText      :: Either T.Text T.Text
+  , entryDocuments :: Map.Map T.Text (Maybe Parsed)
+  }
+
+-- | A document's blocks, and the names of the media its reader put in the
+-- media bag.
+data Parsed = Parsed [Block] (Set.Set T.Text)
 
 -- | A file an element names.
 data Located = Located
@@ -202,7 +239,9 @@ panclude cfg doc = do
   roots <- case cfgRoots cfg of
     Nothing -> pure (maybe [] pure (ctxReal ctx))
     Just rs -> mapM root rs
-  let env = Env roots (cfgFormat cfg) (cfgReader cfg)
+  -- (this call's own: what it reads is kept until it returns, no longer)
+  files <- liftIO (newIORef Map.empty)
+  let env = Env roots (cfgFormat cfg) (cfgReader cfg) files
   if hasIncludes doc then expand env ctx doc else pure doc
 
 -- | A root given: absolute, links resolved; one that isn't a directory is
@@ -222,12 +261,12 @@ mainContext :: Document -> IO Ctx
 mainContext = \case
   Stdin -> do
     cwd <- resolve =<< makeAbsolute "."
-    pure (Ctx "standard input" "." (Just cwd) 0 Set.empty)
-  URL u -> pure (Ctx (T.pack u) "" Nothing 0 Set.empty)
+    pure (Ctx "standard input" "." (Just cwd) 0 Set.empty "" Set.empty)
+  URL u -> pure (Ctx (T.pack u) "" Nothing 0 Set.empty "" Set.empty)
   File f -> do
     dir <- resolve =<< makeAbsolute (takeDirectory f)
     self <- resolve =<< makeAbsolute f
-    pure (Ctx (T.pack f) (takeDirectory f) (Just dir) 0 (Set.singleton self))
+    pure (Ctx (T.pack f) (takeDirectory f) (Just dir) 0 (Set.singleton self) "" Set.empty)
 
 hasIncludes :: Pandoc -> Bool
 hasIncludes = getAny . query (Any . isInclude)
@@ -235,13 +274,41 @@ hasIncludes = getAny . query (Any . isInclude)
     isInclude = \case
       CodeBlock a _ -> includes a
       Div a _ -> includes a
-      _ -> False
+      b -> isJust (loneImage b)
     includes (_, _, kvs) = isJust (lookup "include" kvs)
 
--- | Top down, so that a div's included content, already done, isn't
--- walked again; a div's own blocks are walked as any others, after its
--- include, whether it succeeds or fails. (Generic, so that every place a
--- block can be is reached: notes, table cells, the metadata.)
+-- | A paragraph ('Para' or 'Plain') whose only inline is an image with
+-- @include@: the path; the paragraph with the image without the three
+-- attributes a div's include reads; and those, the div's.
+loneImage :: Block -> Maybe (T.Text, Block, [(T.Text, T.Text)])
+loneImage = \case
+  Para [i] -> image Para i
+  Plain [i] -> image Plain i
+  _ -> Nothing
+  where
+    image para = \case
+      Image (ident, classes, kvs) caption target | Just p <- lookup "include" kvs ->
+        let (moved, kept) = span' kvs
+        in Just (p, para [Image (ident, classes, kept) caption target], moved)
+      _ -> Nothing
+    span' kvs = ([kv | kv@(k, _) <- kvs, k `elem` divAttributes], [kv | kv@(k, _) <- kvs, k `notElem` divAttributes])
+
+-- | The attributes a div's include reads, and consumes.
+divAttributes :: [T.Text]
+divAttributes = ["include", "format", "shift-heading-level-by"]
+
+-- | Top down, so that included content, already done, isn't walked
+-- again; a div's own blocks are walked as any others, after its include,
+-- whether it succeeds or fails, and so is what is inside a paragraph
+-- holding an image alone. (Generic, so that every place a block can be is
+-- reached: notes, table cells, the metadata.)
+--
+-- In an included file (a context with a prefix) the same walk rewrites the
+-- relative paths of the file's own content: an image's, a link's, and the
+-- include of an element whose include failed ('failed'). Content the file
+-- includes in turn isn't reached (it was rewritten when it was included,
+-- with its own prefix), so an image naming media that the file's own
+-- reader put in the media bag is told from any other by its name alone.
 expand :: forall m a. (PandocMonad m, MonadIO m, Data a) => Env -> Ctx -> a -> m a
 expand env ctx = go
   where
@@ -250,11 +317,22 @@ expand env ctx = go
       | Just (b :: Block) <- cast x = case element b of
           Just act -> fromMaybe x . cast <$> act
           Nothing -> gmapM go x
+      | not (T.null prefix), Just (i :: Inline) <- cast x = fromMaybe x . cast <$> gmapM go (rewritten i)
       | Just (_ :: T.Text) <- cast x = pure x
       | otherwise = gmapM go x
+    rewritten = \case
+      Image a c (src, t) | src `Set.notMember` ctxMedia ctx -> Image a c (rebaseTarget prefix src, t)
+      Link a c (src, t) -> Link a c (rebaseTarget prefix src, t)
+      i -> i
+    prefix = ctxPrefix ctx
+    failedImage = \case
+      Para [Image a c t] -> Para [Image (failed ctx a) c t]
+      Plain [Image a c t] -> Plain [Image (failed ctx a) c t]
+      b -> b
     element = \case
       CodeBlock a@(_, _, kvs) t | Just p <- lookup "include" kvs -> Just (includeCode env ctx a t p)
       Div a@(_, _, kvs) bs | Just p <- lookup "include" kvs -> Just (includeDiv env ctx a bs p)
+      b | Just (p, holder, kvs) <- loneImage b -> Just (includeImage env ctx (gmapM go (failedImage b)) holder kvs p)
       _ -> Nothing
 
 warn :: PandocMonad m => Ctx -> T.Text -> T.Text -> m ()
@@ -276,10 +354,10 @@ includeCode env ctx attr@(ident, classes, kvs) own path = do
   r <- runExceptT $ do
     opts <- either throwError pure (codeOptions kvs)
     file <- locate env ctx path
-    text <- readText (real file)
+    text <- fileText env file
     (,) opts <$> either throwError pure (selectLines opts text)
   case r of
-    Left reason -> CodeBlock attr own <$ warn ctx path reason
+    Left reason -> CodeBlock (failed ctx attr) own <$ warn ctx path reason
     Right (opts, ls) ->
       -- the block's lines, then the file's: an empty text has none, and
       -- so has an empty file
@@ -352,6 +430,33 @@ whole negative t = case T.uncons t of
 includeDiv :: (PandocMonad m, MonadIO m)
            => Env -> Ctx -> Attr -> [Block] -> T.Text -> m Block
 includeDiv env ctx attr@(ident, classes, kvs) own path = do
+  included <- includeDocument env ctx kvs path
+  -- the div's own blocks are this file's: their includes are done after
+  -- the div's, whether it succeeds or fails
+  own' <- expand env ctx own
+  pure $ case included of
+    Nothing -> Div (failed ctx attr) own'
+    Just blocks -> Div (ident, classes, [kv | kv@(k, _) <- kvs, k `notElem` divAttributes]) (own' ++ blocks)
+
+-- | An image alone in its paragraph: a div around the paragraph (@holder@,
+-- the image without the attributes that are the div's, @kvs@), which
+-- includes the file as a div written so. When the include fails, no div:
+-- the paragraph as it was (@asItWas@, which walks what is inside it).
+includeImage :: (PandocMonad m, MonadIO m)
+             => Env -> Ctx -> m Block -> Block -> [(T.Text, T.Text)] -> T.Text -> m Block
+includeImage env ctx asItWas holder kvs path =
+  includeDocument env ctx kvs path >>= \case
+    Nothing -> asItWas
+    Just blocks -> do
+      own <- expand env ctx [holder]
+      pure (Div nullAttr (own ++ blocks))
+
+-- | What a div's include adds to the div: the file's blocks, read as a
+-- document, with their own includes done, their relative paths rewritten
+-- and their headings shifted. Nothing, with a warning, when it fails.
+includeDocument :: (PandocMonad m, MonadIO m)
+                => Env -> Ctx -> [(T.Text, T.Text)] -> T.Text -> m (Maybe [Block])
+includeDocument env ctx kvs path = do
   r <- runExceptT $ do
     shift <- case lookup "shift-heading-level-by" kvs of
       Nothing -> pure 0
@@ -360,23 +465,20 @@ includeDiv env ctx attr@(ident, classes, kvs) own path = do
     file <- locate env ctx path
     when (real file `Set.member` ctxChain ctx) $
       throwError "a cycle: the file is already being included"
-    text <- readText (real file)
+    text <- fileText env file
     let fmt = readerFormat env (lookup "format" kvs) path
-    blocks <- lift (readDocument (envReader env) fmt text)
-    maybe (throwError ("pandoc cannot read it as \"" <> fmt <> "\"")) (pure . (,,) file shift) blocks
-  -- the div's own blocks are this file's: their includes are done after
-  -- the div's, whether it succeeds or fails
+    parsed <- lift (fileDocument env file fmt text)
+    maybe (throwError ("pandoc cannot read it as \"" <> fmt <> "\"")) (pure . (,,) file shift) parsed
   case r of
-    Left reason -> do
-      warn ctx path reason
-      Div attr <$> expand env ctx own
-    Right (file, shift, blocks) -> do
+    Left reason -> Nothing <$ warn ctx path reason
+    Right (file, shift, Parsed blocks brought) -> do
       let inner = Ctx (T.pack (opened file)) (takeDirectory (opened file)) (Just (realDir file))
                       (ctxDepth ctx + 1) (Set.insert (real file) (ctxChain ctx))
-      blocks' <- expand env inner blocks
-      own' <- expand env ctx own
-      pure $ Div (ident, classes, [kv | kv@(k, _) <- kvs, k `notElem` ["include", "format", "shift-heading-level-by"]])
-                 (own' ++ rebase (directoryOf path) (shiftHeadings shift blocks'))
+                      (innerPrefix (ctxPrefix ctx) path) brought
+      -- the file's own content, its includes done and its relative paths
+      -- rewritten in the one walk (the blocks kept for the file's next
+      -- include aren't changed)
+      Just . shiftHeadings shift <$> expand env inner blocks
 
 -- | The format to read a div's file with: the div's own; else the one the
 -- file's extension names, if not markdown; else the main document's.
@@ -393,8 +495,23 @@ readerFormat env given path = case given of
 -- @\\input@, RST's @include@) read nothing, as they would read outside
 -- the roots. Nothing if it can't be read (pandoc's message, which can
 -- quote the file, is not passed on).
-readDocument :: (PandocMonad m, MonadIO m) => ReaderOptions -> T.Text -> T.Text -> m (Maybe [Block])
-readDocument ropts fmt text = (Just <$> sandbox [] reading) `catchError` \_ -> pure Nothing
+--
+-- With the names of the media this reader put in the media bag (a
+-- notebook's outputs), told from what the bag held by reading with the bag
+-- empty; what it held is then put back, but for a name the reader has just
+-- used (as inserting it would have replaced it). When it can't be read,
+-- the bag is as it was.
+readDocument :: (PandocMonad m, MonadIO m) => ReaderOptions -> T.Text -> T.Text -> m (Maybe Parsed)
+readDocument ropts fmt text = do
+  held <- getMediaBag
+  setMediaBag mempty
+  blocks <- (Just <$> sandbox [] reading) `catchError` \_ -> pure Nothing
+  -- (a file that can't be read brings nothing: the bag is as it was)
+  brought <- maybe (pure mempty) (const getMediaBag) blocks
+  -- (the union is the left one's where both have a name)
+  setMediaBag (brought <> held)
+  let names = Set.fromList [T.pack name | (name, _, _) <- mediaDirectory brought]
+  pure (flip Parsed names <$> blocks)
   where
     reading = do
       (reader, exts) <- getReader =<< parseFlavoredFormat fmt
@@ -414,23 +531,23 @@ shiftHeadings by = walk $ \case
     | otherwise -> Header (fromInteger (toInteger l + by)) a c
   b -> b
 
--- | The included content's relative paths, rewritten to name the same
--- files from the including file's directory: an image's, a link's, and
--- the include of an element whose include failed.
-rebase :: T.Text -> [Block] -> [Block]
-rebase "" = id
-rebase prefix = walk inline . walk block
-  where
-    inline = \case
-      Image a c (src, t) -> Image a c (rebaseTarget prefix src, t)
-      Link a c (src, t) -> Link a c (rebaseTarget prefix src, t)
-      x -> x
-    block = \case
-      CodeBlock a t -> CodeBlock (rebaseInclude a) t
-      Div a bs -> Div (rebaseInclude a) bs
-      x -> x
-    rebaseInclude (i, c, kvs) =
-      (i, c, [(k, if k == "include" then rebaseTarget prefix v else v) | (k, v) <- kvs])
+-- | An element whose include failed: as it was, but for its path, which
+-- in an included file is rewritten as the file's other relative paths.
+failed :: Ctx -> Attr -> Attr
+failed ctx attr@(i, c, kvs)
+  | T.null (ctxPrefix ctx) = attr
+  | otherwise = (i, c, [(k, if k == "include" then rebaseTarget (ctxPrefix ctx) v else v) | (k, v) <- kvs])
+
+-- | What is put in front of the relative paths of a file included as
+-- @path@ by a file whose own prefix is @outer@: the directory parts,
+-- outermost first, as rewriting at each level of nesting would give (an
+-- absolute directory stands alone).
+innerPrefix :: T.Text -> T.Text -> T.Text
+innerPrefix outer path
+  | T.null dir = outer
+  | T.null outer = dir
+  | otherwise = rebaseTarget outer dir
+  where dir = directoryOf path
 
 rebaseTarget :: T.Text -> T.Text -> T.Text
 rebaseTarget prefix target
@@ -490,18 +607,51 @@ locate env ctx path = do
       Left (_ :: IOException) -> throwError "cannot be read"
       Right r -> pure r
 
+-- | What the conversion has read of a file 'locate' found (so: inside
+-- the roots, as written and resolved), which is read now if it hasn't been:
+-- once, whether it is included once or many times and whatever includes
+-- it, so that every include of it sees the same content, or fails for the
+-- same reason.
+fileEntry :: MonadIO m => Env -> Located -> m Entry
+fileEntry env file = liftIO $ do
+  files <- readIORef (envFiles env)
+  case Map.lookup (real file) files of
+    Just entry -> pure entry
+    Nothing -> do
+      text <- readText (real file)
+      let entry = Entry text Map.empty
+      modifyIORef' (envFiles env) (Map.insert (real file) entry)
+      pure entry
+
+-- | Its text, or the reason there is none.
+fileText :: MonadIO m => Env -> Located -> ExceptT T.Text m T.Text
+fileText env file = either throwError pure . entryText =<< fileEntry env file
+
+-- | The document read from its text as a format, read once in a
+-- conversion, as the text is. Nothing when pandoc can't read it.
+fileDocument :: (PandocMonad m, MonadIO m) => Env -> Located -> T.Text -> T.Text -> m (Maybe Parsed)
+fileDocument env file fmt text = do
+  entry <- fileEntry env file
+  case Map.lookup fmt (entryDocuments entry) of
+    Just parsed -> pure parsed
+    Nothing -> do
+      parsed <- readDocument (envReader env) fmt text
+      liftIO $ modifyIORef' (envFiles env) $ flip Map.adjust (real file) $ \e ->
+        e { entryDocuments = Map.insert fmt parsed (entryDocuments e) }
+      pure parsed
+
 -- | A file's text: UTF-8 checked, a byte order mark dropped, line endings
 -- as @\\n@. The reason when it can't be had: a few fixed phrases, never
 -- the system's message.
-readText :: MonadIO m => FilePath -> ExceptT T.Text m T.Text
+readText :: FilePath -> IO (Either T.Text T.Text)
 readText f = do
-  r <- liftIO (try (B.readFile f))
-  bytes <- case r of
-    Left e | isDoesNotExistError e -> throwError "not found"
-           | otherwise -> throwError "cannot be read"
-    Right b -> pure b
-  text <- either (const (throwError "not UTF-8")) pure (TE.decodeUtf8' bytes)
-  pure $ T.replace "\r" "\n" $ T.replace "\r\n" "\n" $ fromMaybe text (T.stripPrefix "\xFEFF" text)
+  r <- try (B.readFile f)
+  pure $! case r of
+    Left e | isDoesNotExistError e -> Left "not found"
+           | otherwise -> Left "cannot be read"
+    Right bytes -> case TE.decodeUtf8' bytes of
+      Left _ -> Left "not UTF-8"
+      Right text -> Right $! T.replace "\r" "\n" $ T.replace "\r\n" "\n" $ fromMaybe text (T.stripPrefix "\xFEFF" text)
 
 -- | An absolute path with its symbolic links resolved, as realpath does,
 -- part by part (so that it works where the system's realpath can't see
