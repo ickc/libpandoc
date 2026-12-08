@@ -51,7 +51,9 @@ set +a
 	echo "${CABAL_PROJECT_EXTRA:-}"
 } >cabal.project.local
 LIBPANDOC_GHC_LIBDIR=$(ghc --print-libdir)
-LIBPANDOC_STORE_DIR=$(cabal path --store-dir)
+# (the last line: where cabal has no configuration yet, a build with no
+# cache, it first says on standard output that it writes one)
+LIBPANDOC_STORE_DIR=$(cabal path --store-dir | tail -1)
 export LIBPANDOC_GHC_LIBDIR LIBPANDOC_STORE_DIR
 
 cabal update
