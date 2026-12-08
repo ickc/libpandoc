@@ -187,9 +187,14 @@ data Ctx = Ctx
   , ctxReal  :: Maybe FilePath  -- ^ its directory, absolute, links resolved (Nothing: a URL)
   , ctxDepth :: Int
   , ctxChain :: Set.Set FilePath -- ^ the files including it, links resolved
-  , ctxMedia :: IORef (Set.Set T.Text)
-    -- ^ the names of the media its included content brought (and, for an
-    -- included file, its own reader's): no paths, so not rewritten
+  , ctxPrefix :: T.Text
+    -- ^ what goes in front of its relative paths, so that they name the
+    -- same files from the main document's directory: the directory parts
+    -- of the includes on the way to it, outermost first ("": the main
+    -- document, or a file beside it: nothing is rewritten)
+  , ctxMedia :: Set.Set T.Text
+    -- ^ the names of the media its own reader put in the media bag: no
+    -- paths, so not rewritten
   }
 
 data Env = Env
@@ -253,17 +258,15 @@ root r = do
            "panclude: the root " <> T.pack (show r) <> " is not a directory"
 
 mainContext :: Document -> IO Ctx
-mainContext doc = do
-  media <- newIORef Set.empty
-  case doc of
-    Stdin -> do
-      cwd <- resolve =<< makeAbsolute "."
-      pure (Ctx "standard input" "." (Just cwd) 0 Set.empty media)
-    URL u -> pure (Ctx (T.pack u) "" Nothing 0 Set.empty media)
-    File f -> do
-      dir <- resolve =<< makeAbsolute (takeDirectory f)
-      self <- resolve =<< makeAbsolute f
-      pure (Ctx (T.pack f) (takeDirectory f) (Just dir) 0 (Set.singleton self) media)
+mainContext = \case
+  Stdin -> do
+    cwd <- resolve =<< makeAbsolute "."
+    pure (Ctx "standard input" "." (Just cwd) 0 Set.empty "" Set.empty)
+  URL u -> pure (Ctx (T.pack u) "" Nothing 0 Set.empty "" Set.empty)
+  File f -> do
+    dir <- resolve =<< makeAbsolute (takeDirectory f)
+    self <- resolve =<< makeAbsolute f
+    pure (Ctx (T.pack f) (takeDirectory f) (Just dir) 0 (Set.singleton self) "" Set.empty)
 
 hasIncludes :: Pandoc -> Bool
 hasIncludes = getAny . query (Any . isInclude)
@@ -294,11 +297,18 @@ loneImage = \case
 divAttributes :: [T.Text]
 divAttributes = ["include", "format", "shift-heading-level-by"]
 
--- | Top down, so that a div's included content, already done, isn't
--- walked again; a div's own blocks are walked as any others, after its
--- include, whether it succeeds or fails, and so is what is inside a
--- paragraph holding an image alone. (Generic, so that every place a block
--- can be is reached: notes, table cells, the metadata.)
+-- | Top down, so that included content, already done, isn't walked
+-- again; a div's own blocks are walked as any others, after its include,
+-- whether it succeeds or fails, and so is what is inside a paragraph
+-- holding an image alone. (Generic, so that every place a block can be is
+-- reached: notes, table cells, the metadata.)
+--
+-- In an included file (a context with a prefix) the same walk rewrites the
+-- relative paths of the file's own content: an image's, a link's, and the
+-- include of an element whose include failed ('failed'). Content the file
+-- includes in turn isn't reached (it was rewritten when it was included,
+-- with its own prefix), so an image naming media that the file's own
+-- reader put in the media bag is told from any other by its name alone.
 expand :: forall m a. (PandocMonad m, MonadIO m, Data a) => Env -> Ctx -> a -> m a
 expand env ctx = go
   where
@@ -307,12 +317,22 @@ expand env ctx = go
       | Just (b :: Block) <- cast x = case element b of
           Just act -> fromMaybe x . cast <$> act
           Nothing -> gmapM go x
+      | not (T.null prefix), Just (i :: Inline) <- cast x = fromMaybe x . cast <$> gmapM go (rewritten i)
       | Just (_ :: T.Text) <- cast x = pure x
       | otherwise = gmapM go x
+    rewritten = \case
+      Image a c (src, t) | src `Set.notMember` ctxMedia ctx -> Image a c (rebaseTarget prefix src, t)
+      Link a c (src, t) -> Link a c (rebaseTarget prefix src, t)
+      i -> i
+    prefix = ctxPrefix ctx
+    failedImage = \case
+      Para [Image a c t] -> Para [Image (failed ctx a) c t]
+      Plain [Image a c t] -> Plain [Image (failed ctx a) c t]
+      b -> b
     element = \case
       CodeBlock a@(_, _, kvs) t | Just p <- lookup "include" kvs -> Just (includeCode env ctx a t p)
       Div a@(_, _, kvs) bs | Just p <- lookup "include" kvs -> Just (includeDiv env ctx a bs p)
-      b | Just (p, holder, kvs) <- loneImage b -> Just (includeImage env ctx (gmapM go b) holder kvs p)
+      b | Just (p, holder, kvs) <- loneImage b -> Just (includeImage env ctx (gmapM go (failedImage b)) holder kvs p)
       _ -> Nothing
 
 warn :: PandocMonad m => Ctx -> T.Text -> T.Text -> m ()
@@ -337,7 +357,7 @@ includeCode env ctx attr@(ident, classes, kvs) own path = do
     text <- fileText env file
     (,) opts <$> either throwError pure (selectLines opts text)
   case r of
-    Left reason -> CodeBlock attr own <$ warn ctx path reason
+    Left reason -> CodeBlock (failed ctx attr) own <$ warn ctx path reason
     Right (opts, ls) ->
       -- the block's lines, then the file's: an empty text has none, and
       -- so has an empty file
@@ -415,7 +435,7 @@ includeDiv env ctx attr@(ident, classes, kvs) own path = do
   -- the div's, whether it succeeds or fails
   own' <- expand env ctx own
   pure $ case included of
-    Nothing -> Div attr own'
+    Nothing -> Div (failed ctx attr) own'
     Just blocks -> Div (ident, classes, [kv | kv@(k, _) <- kvs, k `notElem` divAttributes]) (own' ++ blocks)
 
 -- | An image alone in its paragraph: a div around the paragraph (@holder@,
@@ -432,8 +452,8 @@ includeImage env ctx asItWas holder kvs path =
       pure (Div nullAttr (own ++ blocks))
 
 -- | What a div's include adds to the div: the file's blocks, read as a
--- document, with their own includes done, their headings shifted and their
--- paths rewritten. Nothing, with a warning, when it fails.
+-- document, with their own includes done, their relative paths rewritten
+-- and their headings shifted. Nothing, with a warning, when it fails.
 includeDocument :: (PandocMonad m, MonadIO m)
                 => Env -> Ctx -> [(T.Text, T.Text)] -> T.Text -> m (Maybe [Block])
 includeDocument env ctx kvs path = do
@@ -452,16 +472,13 @@ includeDocument env ctx kvs path = do
   case r of
     Left reason -> Nothing <$ warn ctx path reason
     Right (file, shift, Parsed blocks brought) -> do
-      -- the media the file's reader brought, then those of the files it
-      -- includes: their names aren't paths, here or in the files above
-      media <- liftIO (newIORef brought)
       let inner = Ctx (T.pack (opened file)) (takeDirectory (opened file)) (Just (realDir file))
-                      (ctxDepth ctx + 1) (Set.insert (real file) (ctxChain ctx)) media
-      -- (the blocks kept for the file's next include aren't changed)
-      blocks' <- expand env inner blocks
-      names <- liftIO (readIORef media)
-      liftIO (modifyIORef' (ctxMedia ctx) (Set.union names))
-      pure (Just (rebase (directoryOf path) names (shiftHeadings shift blocks')))
+                      (ctxDepth ctx + 1) (Set.insert (real file) (ctxChain ctx))
+                      (innerPrefix (ctxPrefix ctx) path) brought
+      -- the file's own content, its includes done and its relative paths
+      -- rewritten in the one walk (the blocks kept for the file's next
+      -- include aren't changed)
+      Just . shiftHeadings shift <$> expand env inner blocks
 
 -- | The format to read a div's file with: the div's own; else the one the
 -- file's extension names, if not markdown; else the main document's.
@@ -482,13 +499,15 @@ readerFormat env given path = case given of
 -- With the names of the media this reader put in the media bag (a
 -- notebook's outputs), told from what the bag held by reading with the bag
 -- empty; what it held is then put back, but for a name the reader has just
--- used (as inserting it would have replaced it).
+-- used (as inserting it would have replaced it). When it can't be read,
+-- the bag is as it was.
 readDocument :: (PandocMonad m, MonadIO m) => ReaderOptions -> T.Text -> T.Text -> m (Maybe Parsed)
 readDocument ropts fmt text = do
   held <- getMediaBag
   setMediaBag mempty
   blocks <- (Just <$> sandbox [] reading) `catchError` \_ -> pure Nothing
-  brought <- getMediaBag
+  -- (a file that can't be read brings nothing: the bag is as it was)
+  brought <- maybe (pure mempty) (const getMediaBag) blocks
   -- (the union is the left one's where both have a name)
   setMediaBag (brought <> held)
   let names = Set.fromList [T.pack name | (name, _, _) <- mediaDirectory brought]
@@ -512,26 +531,23 @@ shiftHeadings by = walk $ \case
     | otherwise -> Header (fromInteger (toInteger l + by)) a c
   b -> b
 
--- | The included content's relative paths, rewritten to name the same
--- files from the including file's directory: an image's, a link's, and
--- the include of an element whose include failed (an image's too). An
--- image naming one of @media@, which a reader put in the media bag, names
--- no file: it is left as it is.
-rebase :: T.Text -> Set.Set T.Text -> [Block] -> [Block]
-rebase "" _ = id
-rebase prefix media = walk inline . walk block
-  where
-    inline = \case
-      Image a c (src, t) ->
-        Image (rebaseInclude a) c (if src `Set.member` media then src else rebaseTarget prefix src, t)
-      Link a c (src, t) -> Link a c (rebaseTarget prefix src, t)
-      x -> x
-    block = \case
-      CodeBlock a t -> CodeBlock (rebaseInclude a) t
-      Div a bs -> Div (rebaseInclude a) bs
-      x -> x
-    rebaseInclude (i, c, kvs) =
-      (i, c, [(k, if k == "include" then rebaseTarget prefix v else v) | (k, v) <- kvs])
+-- | An element whose include failed: as it was, but for its path, which
+-- in an included file is rewritten as the file's other relative paths.
+failed :: Ctx -> Attr -> Attr
+failed ctx attr@(i, c, kvs)
+  | T.null (ctxPrefix ctx) = attr
+  | otherwise = (i, c, [(k, if k == "include" then rebaseTarget (ctxPrefix ctx) v else v) | (k, v) <- kvs])
+
+-- | What is put in front of the relative paths of a file included as
+-- @path@ by a file whose own prefix is @outer@: the directory parts,
+-- outermost first, as rewriting at each level of nesting would give (an
+-- absolute directory stands alone).
+innerPrefix :: T.Text -> T.Text -> T.Text
+innerPrefix outer path
+  | T.null dir = outer
+  | T.null outer = dir
+  | otherwise = rebaseTarget outer dir
+  where dir = directoryOf path
 
 rebaseTarget :: T.Text -> T.Text -> T.Text
 rebaseTarget prefix target
