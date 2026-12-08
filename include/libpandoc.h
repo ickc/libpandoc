@@ -140,11 +140,16 @@ extern "C" {
  * options may have "filters" naming "panclude" and "citeproc"; 1.16: a
  * change of meaning: the include step appends the file's content to the
  * element's own (a code block's text, a div's blocks) instead of
- * replacing it). The pandoc inside has
+ * replacing it; 1.17: changes of meaning in the include step: an image
+ * alone in its paragraph with include becomes a div holding the paragraph
+ * and the file's blocks (it was left alone), an image naming media an
+ * included file's reader put in the media bag keeps that name (it got the
+ * include's directory in front), and a file is read once in a conversion).
+ * The pandoc inside has
  * its own version, and so does its document AST: pandoc_query "version"
  * and "api-version". */
 #define LIBPANDOC_ABI_VERSION_MAJOR 1
-#define LIBPANDOC_ABI_VERSION_MINOR 16
+#define LIBPANDOC_ABI_VERSION_MINOR 17
 #define LIBPANDOC_ABI_VERSION (LIBPANDOC_ABI_VERSION_MAJOR * 1000 + LIBPANDOC_ABI_VERSION_MINOR)
 
 /* Its layout is part of the ABI: hosts of libpandoc.wasm read it from the
@@ -390,10 +395,16 @@ LIBPANDOC_API int pandoc_abi_version(void);
  * The include step (libpandoc's, from 1.15): "panclude" among the
  * "filters" (and -F panclude on a command line: pandoc_convert_args,
  * pandoc_main) is panclude (https://github.com/ickc/panclude, whose SPEC.md
- * is its contract), the include attribute of code blocks and divs, run
+ * is its contract), the include attribute of code blocks, divs and (from
+ * 1.17) an image alone in its paragraph, run
  * there, as its Lua filter panclude.lua runs under stock pandoc: the file's
  * content goes after the element's own, which isn't looked at (from 1.16;
- * in 1.15 it replaced it). It belongs
+ * in 1.15 it replaced it). From 1.17: a paragraph whose only inline is an
+ * image with include becomes a div holding the paragraph, which includes
+ * the file as a div does; the media an included file's reader puts in the
+ * media bag (a notebook's outputs) keep their names there; and a file is
+ * read once in a conversion (one call), and parsed once for each format it
+ * is read as, nothing of it kept for the next. It belongs
  * first, so that the filters after it see the files' content; it runs where
  * it is put, not moved, and filters before it see the elements as the
  * reader made them. The name is reserved: a program named panclude is not

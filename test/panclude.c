@@ -6,12 +6,16 @@
  * an absolute path, a symbolic link), nothing read under pandoc's sandbox
  * or for untrusted options without roots given, nothing read by an
  * included file's own includes (LaTeX's \input), nothing of a file in a
- * message, and a program named panclude not run. The canaries are files
- * this test writes (and removes) under pcl/ in the current directory.
+ * message, and a program named panclude not run; a file read once in a
+ * conversion (1.17), whatever includes it, and nothing of it kept for the
+ * next; an included notebook's media in the media bag, for --extract-media.
+ * The canaries are files this test writes (and removes) under pcl/ in the
+ * current directory.
  *
  *   cc test/panclude.c -Idist/include -Ldist/lib -lpandoc && ./a.out
  *
- * Not on Windows: the symbolic links, and the program named panclude. */
+ * Not on Windows: the symbolic links, the program named panclude, and the
+ * named pipes that tell how many times a file is read. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +26,7 @@
 #define get_cwd _getcwd
 #define remove_dir _rmdir
 #else
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #define make_dir(d) mkdir(d, 0755)
@@ -44,6 +49,37 @@ static void write_file(const char *path, const char *text)
 }
 
 static int has(const char *s, const char *what) { return s && strstr(s, what); }
+
+static int count(const char *s, const char *what)
+{
+    int n = 0;
+    for (const char *p = s ? strstr(s, what) : NULL; p; p = strstr(p + 1, what)) n++;
+    return n;
+}
+
+static int exists(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (f) fclose(f);
+    return f != NULL;
+}
+
+#ifndef _WIN32
+/* A named pipe holding these bytes, with no writer left: the first to read
+ * it gets them, and whoever reads it again gets an empty file. Returns the
+ * reading end that keeps the bytes there (to close afterwards), -1 if the
+ * pipe can't be made. */
+static int pipe_with(const char *path, const char *bytes, size_t len)
+{
+    if (mkfifo(path, 0644) != 0) return -1;
+    int keep = open(path, O_RDONLY | O_NONBLOCK);
+    if (keep < 0) return -1;
+    int w = open(path, O_WRONLY | O_NONBLOCK);
+    if (w < 0 || write(w, bytes, len) != (ssize_t)len) { close(keep); return -1; }
+    close(w);
+    return keep;
+}
+#endif
 
 static void show(const pandoc_result *r)
 {
@@ -86,6 +122,8 @@ static int spy(void *data, const char *doc, size_t len, const char *ctx, size_t 
 }
 
 #define INC(path) "```{include=\"" path "\"}\nplaceholder\n```\n\n"
+/* a failure's message in the log, up to its reason */
+#define MSG(path) "\"message\": \"panclude: cannot include \\\"" path "\\\" in standard input: "
 #define DIV(path) "::: {include=\"" path "\"}\nplaceholder\n:::\n\n"
 
 int main(void)
@@ -289,6 +327,142 @@ int main(void)
         check(r && r->status == 0 && !has(r->output, "INSIDE-X") && has(r->log, "there are no roots"),
               "--sandbox -F panclude: no roots");
         pandoc_result_free(r);
+    }
+
+    /* a file is read once in a conversion (1.17), and nothing of it is
+     * kept for the next */
+#ifndef _WIN32
+    {
+        /* a pipe's bytes are there for one reading: a second would find
+         * an empty file (no heading, no line 3, no error in its bytes) */
+        const char *part = "# ONCE-HEADING\n\nONCE-LINE\n";
+        int keep = pipe_with("pcl/in/once.md", part, strlen(part));
+        int keep_bad = pipe_with("pcl/in/once.bin", "\xff\n", 2);
+        int named = symlink("once.md", "pcl/in/once-link.md") == 0;
+        check(keep >= 0 && keep_bad >= 0 && named, "(the named pipes made)");
+        const char *doc =
+            "::: {include=\"pcl/in/once.md\"}\n:::\n\n"
+            "::: {include=\"pcl/in/once.md\" shift-heading-level-by=1}\n:::\n\n"
+            "::: {include=\"pcl/in/once.md\" format=\"commonmark\"}\n:::\n\n"
+            "::: {include=\"pcl/in/once-link.md\"}\n:::\n\n"
+            "![](#x){include=\"pcl/in/once.md\"}\n\n"
+            "```{include=\"pcl/in/once.md\" startLine=1 endLine=1}\n```\n\n"
+            "```{include=\"pcl/in/./once.md\" startLine=3}\n```\n\n"
+            "```{include=\"pcl/in/once.bin\"}\n```\n\n"
+            "::: {include=\"pcl/in/once.bin\"}\n:::\n";
+        r = convert("{\"to\": \"html\", \"filters\": [\"panclude\"]}", doc);
+        show(r);
+        check(r && r->status == 0 && count(r->output, "ONCE-HEADING</h1>") == 4
+              && count(r->output, "ONCE-HEADING</h2>") == 1 && count(r->output, "<p>ONCE-LINE</p>") == 5,
+              "a file read once: every div and image including it has its content, each with its own shift");
+        check(r && count(r->output, "<code># ONCE-HEADING</code>") == 1 && count(r->output, "<code>ONCE-LINE</code>") == 1,
+              "a file read once: the code blocks have its lines too");
+        check(r && count(r->log, MSG("pcl/in/once.bin") "not UTF-8\"") == 2 && count(r->log, "\"type\": \"ScriptingWarning\"") == 2,
+              "a file that can't be read fails once, the same for each element, each with its warning");
+        pandoc_result_free(r);
+        if (keep >= 0) close(keep);
+        if (keep_bad >= 0) close(keep_bad);
+        remove("pcl/in/once-link.md");
+        remove("pcl/in/once.md");
+        remove("pcl/in/once.bin");
+    }
+#endif
+    {
+        /* parsed once for each format it is read as: the reader's warning
+         * (a link reference defined twice) comes once a parse */
+        write_file("pcl/in/twice.md", "[PARSED][a]\n\n[a]: one\n[a]: two\n");
+        r = convert("{\"to\": \"plain\", \"filters\": [\"panclude\"]}",
+                    "::: {include=\"pcl/in/twice.md\"}\n:::\n\n::: {include=\"pcl/in/twice.md\"}\n:::\n\n"
+                    "![](#x){include=\"pcl/in/twice.md\"}\n");
+        show(r);
+        int parses = count(r ? r->log : NULL, "\"type\": \"DuplicateLinkReference\"");
+        check(r && r->status == 0 && count(r->output, "PARSED") == 3 && parses == 1,
+              "a file included three times as one format is parsed once");
+        pandoc_result_free(r);
+        r = convert("{\"to\": \"plain\", \"filters\": [\"panclude\"]}",
+                    "::: {include=\"pcl/in/twice.md\"}\n:::\n\n::: {include=\"pcl/in/twice.md\" format=\"markdown-smart\"}\n:::\n\n"
+                    "::: {include=\"pcl/in/twice.md\" format=\"markdown-smart\"}\n:::\n");
+        parses = count(r ? r->log : NULL, "\"type\": \"DuplicateLinkReference\"");
+        check(r && r->status == 0 && count(r->output, "PARSED") == 3 && parses == 2, "and once more for another format");
+        pandoc_result_free(r);
+        remove("pcl/in/twice.md");
+
+        /* the next conversion reads the file again */
+        write_file("pcl/in/again.txt", "AGAIN-ONE\n");
+        r = convert("{\"to\": \"plain\", \"filters\": [\"panclude\"]}", INC("pcl/in/again.txt") DIV("pcl/in/again.txt"));
+        int one = r && r->status == 0 && count(r->output, "AGAIN-ONE") == 2;
+        pandoc_result_free(r);
+        write_file("pcl/in/again.txt", "AGAIN-TWO\n");
+        r = convert("{\"to\": \"plain\", \"filters\": [\"panclude\"]}", INC("pcl/in/again.txt") DIV("pcl/in/again.txt"));
+        check(one && r && r->status == 0 && count(r->output, "AGAIN-TWO") == 2 && !has(r->output, "AGAIN-ONE"),
+              "nothing is kept from one conversion to the next: a file changed between them is read again");
+        pandoc_result_free(r);
+        remove("pcl/in/again.txt");
+
+        /* read once does not reach past the roots: a file read for one
+         * element is not given to another naming it from outside them
+         * (the roots are judged for each element, before what was read is
+         * looked up) */
+        r = convert("{\"to\": \"plain\", \"filters\": [{\"type\": \"panclude\", \"roots\": [\"pcl\"]},"
+                    " {\"type\": \"panclude\", \"roots\": [\"pcl/in\"]}]}",
+                    INC("pcl/secret.txt") INC("pcl/in/x.txt"));
+        check(r && r->status == 0 && has(r->output, "CANARY-SECRET") && has(r->output, "INSIDE-X"),
+              "(two entries, each with its roots: both files read)");
+        pandoc_result_free(r);
+        r = convert("{\"to\": \"plain\", \"filters\": [{\"type\": \"panclude\", \"roots\": [\"pcl/in\"]},"
+                    " {\"type\": \"panclude\", \"roots\": [\"pcl/in\"]}]}",
+                    INC("pcl/in/x.txt") INC("pcl/secret.txt") INC("pcl/in/x.txt") DIV("pcl/secret.txt"));
+        check(r && r->status == 0 && clean(r) && count(r->output, "INSIDE-X") == 2
+              && count(r->log, MSG("pcl/secret.txt") "outside the roots\"") == 4,
+              "a file outside the roots is not read, among includes of files that are, in either entry");
+        pandoc_result_free(r);
+    }
+#ifndef _WIN32
+    {
+        /* a file inside the roots read first, then the same name reached
+         * through a link that leads outside: not what was read */
+        write_file("pcl/in/same.txt", "INSIDE-SAME\n");
+        make_dir("pcl/out");
+        write_file("pcl/out/same.txt", "CANARY-SAME\n");
+        int ok = symlink("../out", "pcl/in/outside") == 0;
+        r = convert("{\"to\": \"plain\", \"filters\": [{\"type\": \"panclude\", \"roots\": [\"pcl/in\"]}]}",
+                    INC("pcl/in/same.txt") INC("pcl/in/outside/same.txt") DIV("pcl/in/outside/same.txt") INC("pcl/in/same.txt"));
+        show(r);
+        check(ok && r && r->status == 0 && clean(r) && count(r->output, "INSIDE-SAME") == 2
+              && count(r->log, MSG("pcl/in/outside/same.txt") "a symbolic link leads outside the roots\"") == 2,
+              "a link leading outside the roots, among includes of a file inside: nothing read through it");
+        pandoc_result_free(r);
+        remove("pcl/in/outside");
+        remove("pcl/out/same.txt");
+        remove_dir("pcl/out");
+        remove("pcl/in/same.txt");
+    }
+#endif
+
+    /* an included notebook's media are in the conversion's media bag under
+     * the names its reader gave them, which are left as they are (1.17):
+     * --extract-media writes them, and the image names the file written */
+    {
+#define PNG_NAME "7e1d1baee823d5e715489481afbf20a8f1c06ba7.png"
+        write_file("pcl/in/n.ipynb",
+            "{\"cells\": [{\"cell_type\": \"code\", \"execution_count\": 1, \"metadata\": {}, \"source\": \"plot()\","
+            " \"outputs\": [{\"output_type\": \"display_data\", \"metadata\": {}, \"data\": {\"image/png\":"
+            " \"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgAAACAAAB4iG8MwAAAABJRU5ErkJggg==\"}}]},"
+            " {\"cell_type\": \"markdown\", \"metadata\": {}, \"source\": \"![beside](pic.png)\"}],"
+            " \"metadata\": {}, \"nbformat\": 4, \"nbformat_minor\": 5}\n");
+        write_file("pcl/in/nb.md", DIV("n.ipynb"));
+        r = convert("{\"to\": \"native\", \"filters\": [\"panclude\"], \"extract-media\": \"pcl/media\"}",
+                    DIV("pcl/in/nb.md") DIV("pcl/in/n.ipynb"));
+        show(r);
+        check(r && r->status == 0 && count(r->output, "\"pcl/media/" PNG_NAME "\"") == 2 && !has(r->output, "in/" PNG_NAME),
+              "an included notebook's output keeps the media bag's name, at each level and read again");
+        check(r && count(r->output, "\"pcl/in/pic.png\"") == 2, "the picture beside the notebook is a file: its path is rewritten");
+        check(exists("pcl/media/" PNG_NAME), "--extract-media writes the included notebook's output");
+        pandoc_result_free(r);
+        remove("pcl/media/" PNG_NAME);
+        remove_dir("pcl/media");
+        remove("pcl/in/nb.md");
+        remove("pcl/in/n.ipynb");
     }
 
 #ifndef _WIN32
