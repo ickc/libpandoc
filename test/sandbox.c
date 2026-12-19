@@ -183,7 +183,12 @@ int main(void)
     make_dir("sbx");
     write_file("sbx/refs.bib", "@book{mine, title={Caller Title}, author={Caller, Carl}, year={2002}}\n");
     write_file("sbx-out.bib", "@book{canary, title={CANARY-BIB}, author={Outside, Olga}, year={2001}}\n");
-    write_file("sbx-out.csl", "CANARY-CSL\n");
+    /* a style whose citations are CANARY-CSL (pandoc 3.15's XML errors no
+     * longer quote the text, so the canary is what it renders) */
+    write_file("sbx-out.csl",
+               "<style xmlns=\"http://purl.org/net/xbiblio/csl\" class=\"in-text\" version=\"1.0\">"
+               "<info><title>c</title><id>c</id><updated>2026-01-01T00:00:00+00:00</updated></info>"
+               "<citation><layout><text value=\"CANARY-CSL\"/></layout></citation></style>\n");
     write_file("sbx-out.json", "CANARY-ABBR\n");
     char cwd[2048], abs_doc[2400];
     if (!get_cwd(cwd, sizeof cwd)) return 1;
@@ -236,7 +241,7 @@ int main(void)
           "no sandbox: a document's bibliography is read, as pandoc does");
     pandoc_result_free(r);
     r = convert(trusted, named[3].doc);
-    check(r && r->status != 0 && has(r->error_message, "CANARY-CSL"),
+    check(r && r->status == 0 && has(r->output, "CANARY-CSL"),
           "no sandbox: a document's csl is read, as pandoc does");
     pandoc_result_free(r);
     const char *latex = "{\"from\": \"latex\", \"to\": \"plain\", \"citeproc\": true}";

@@ -267,12 +267,20 @@ jobs:
 
       # Rust filters compiled to wasm (libpandoc-rs's examples, WASI
       # commands) inside a conversion, run by the JS engine. libpandoc-rs at
-      # its HEAD on purpose (the owner's own; its Cargo.lock pins its crates)
+      # its HEAD on purpose (the owner's own; its Cargo.lock pins its crates);
+      # for a pull request, its branch of the same name if it has one: a
+      # change both need at once, as a new pandoc-types (the filters read
+      # only their own API version)
       - name: Test wasm filters in Node
         run: |
           source ~/.ghc-wasm/env
           rustup target add wasm32-wasip1
-          git clone --depth 1 https://github.com/ickc/libpandoc-rs "$RUNNER_TEMP/libpandoc-rs"
+          ref=main
+          if [ -n "$GITHUB_HEAD_REF" ] && git ls-remote --exit-code --heads https://github.com/ickc/libpandoc-rs "$GITHUB_HEAD_REF" >/dev/null; then
+            ref=$GITHUB_HEAD_REF
+          fi
+          echo "libpandoc-rs at $ref"
+          git clone --depth 1 --branch "$ref" https://github.com/ickc/libpandoc-rs "$RUNNER_TEMP/libpandoc-rs"
           (cd "$RUNNER_TEMP/libpandoc-rs/filters" && cargo build --release --target wasm32-wasip1)
           echo "WASM_FILTERS=$RUNNER_TEMP/libpandoc-rs/filters/target/wasm32-wasip1/release" >> "$GITHUB_ENV"
           (cd wasm && npm ci)

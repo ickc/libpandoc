@@ -22,7 +22,7 @@ import Data.List (sort)
 import qualified Data.Map as M
 import qualified Data.Text as T
 import Data.Version (showVersion, versionBranch)
-import Skylighting (Syntax (..), defaultSyntaxMap)
+import Skylighting (SyntaxMap (..), defaultSyntaxMap)
 import System.FilePath (splitExtension)
 import Text.Pandoc (PandocIO, Reader, Writer, pandocVersion, readers, runIO,
                     setUserDataDir, writers)
@@ -72,10 +72,8 @@ answer q = case q of
   ApiVersion -> jsonOut $ versionBranch pandocTypesVersion
   HighlightStyles -> jsonOut $ map fst highlightingStyles
   HighlightLanguages -> jsonOut $ sort
-    [ T.toLower (sShortname s)
-    | s <- M.elems defaultSyntaxMap
-    , sShortname s `notElem` ["Alert", "Alert_indent"]
-    ]
+    [ s | s <- M.keys (smShortnameIndex defaultSyntaxMap)
+        , s `notElem` ["alert", "alert_indent"] ]
   DefaultTemplate format -> do
     templ <- runIO $
       case splitExtension (T.unpack format) of

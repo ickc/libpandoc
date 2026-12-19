@@ -26,7 +26,7 @@ test("errors have a kind", () => {
 });
 
 test("query", () => {
-  assert.equal(pandoc.query({ query: "version" }), "3.14");
+  assert.equal(pandoc.query({ query: "version" }), "3.15");
   assert.ok(pandoc.query({ query: "input-formats" }).includes("docx"));
   assert.match(pandoc.query({ query: "default-template", format: "html" }), /<!DOCTYPE html>/);
 });
@@ -224,7 +224,7 @@ test("a run ends at a Lua filter: typed, Lua, typed, typed is two callbacks, in 
 // raw functions and functions marked `bytes` (a wasm filter's) run in a
 // run too: what one writes is the next one's input, unchecked
 const bytesFn = (f) => Object.assign((doc, ctx) => f(new TextDecoder().decode(doc), ctx), { bytes: true });
-const sortedMeta = (text) => JSON.stringify({ ...JSON.parse(text), meta: { b: { t: "MetaBool", c: true }, a: { t: "MetaBool", c: true } } });
+const spaced = (text) => JSON.stringify(JSON.parse(text), null, 1);
 
 test("a mixed run (plain, bytes, plain, bytes) keeps the order and gives what it gives apart", () => {
   const order = [];
@@ -241,14 +241,13 @@ test("a mixed run (plain, bytes, plain, bytes) keeps the order and gives what it
 });
 
 test("in a run, what a raw or bytes function wrote is the next one's input, unchecked", () => {
-  // as written: the metadata's keys in the filter's order (pandoc writes
-  // them sorted)
-  let keys;
-  const raw = [sortedMeta, (text) => { keys = Object.keys(JSON.parse(text).meta); return text; }];
+  // as written: the text's line endings (pandoc writes none)
+  let seen;
+  const raw = [spaced, (text) => { seen = text; return text; }];
   pandoc.convertWithFilters({ to: "plain" }, "x", raw, { raw: true });
-  assert.deepEqual(keys, ["b", "a"]);
+  assert.equal(seen.includes("\n"), true);
   pandoc.convertWithFilters({ to: "plain" }, "x", raw, { raw: true, separateFilters: true });
-  assert.deepEqual(keys, ["a", "b"]);
+  assert.equal(seen.includes("\n"), false);
   // a document pandoc would refuse, repaired by the next: chained it goes
   // through; apart pandoc refuses it after the first
   const repaired = [
@@ -311,8 +310,8 @@ test("separateFilters, and LIBPANDOC_SEPARATE_FILTERS: each filter its own excha
 });
 
 test("in a run, the next filter sees what the one before left, not what pandoc would make of it", () => {
-  // the metadata's keys in the order the filter put them (pandoc writes
-  // them sorted)
+  // the metadata's keys in the order the filter put them, apart too
+  // (pandoc keeps them in order since 3.15)
   const keys = [];
   const fns = [
     (doc) => { doc.meta = { b: { t: "MetaBool", c: true }, a: { t: "MetaBool", c: true } }; return doc; },
@@ -320,7 +319,7 @@ test("in a run, the next filter sees what the one before left, not what pandoc w
   ];
   pandoc.convertWithFilters({ to: "plain" }, "x", fns);
   pandoc.convertWithFilters(apart({ to: "plain" }, fns), "x", fns);
-  assert.deepEqual(keys, [["b", "a"], ["a", "b"]]);
+  assert.deepEqual(keys, [["b", "a"], ["b", "a"]]);
   // a node put in twice is one object: changed in place, it changes in both
   // places (apart, pandoc wrote two copies)
   const shared = [

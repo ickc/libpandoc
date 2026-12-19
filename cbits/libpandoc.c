@@ -193,7 +193,11 @@ static void start_runtime(void)
      * command line or GHCRTS is ignored: a bad RTS option makes the RTS exit
      * the process, which a library must never do to its host. The RTS must
      * not take over the host's signal handling (Python's KeyboardInterrupt,
-     * for one). -A8m is what upstream's pandoc binary uses. -N1: one
+     * for one). -A8m -O64m is what upstream's pandoc binary uses (3.15):
+     * an old generation of at least 64 MB, so that the major collections
+     * while a document is built are skipped; pandoc's manual converts in
+     * 0.10 s instead of 0.14 (its changelog 0.51 instead of 0.57), the
+     * process 48 MB bigger, and big documents (10 MB) the same. -N1: one
      * capability to start with (starting 32 costs ~40 ms, for a program
      * that may never use them); more come when first used in parallel (see
      * enter()). Parallel GC, but -qi1: not waking capabilities that were
@@ -218,7 +222,7 @@ static void start_runtime(void)
      * memory and exits the instance (the host reports it: core.mjs). */
     conf.rts_opts = "-A8m -H64m -M3584m";
 #else
-    conf.rts_opts = "-A8m -N1 -qi1 --install-signal-handlers=no"
+    conf.rts_opts = "-A8m -O64m -N1 -qi1 --install-signal-handlers=no"
 #ifdef _WIN32
                     " --install-seh-handlers=no"
 #endif
@@ -354,6 +358,29 @@ void pandoc_buffer_set(pandoc_buffer *out, const char *data, size_t len)
     free(out->data);
     out->data = p;
     out->len = len;
+}
+
+/* A pandoc_result for the Haskell side (LibPandoc.Result), which gives it
+ * malloc'd, NUL-terminated strings (error_kind and error_message NULL on
+ * success); the result owns them. NULL if out of memory, the strings freed. */
+pandoc_result *libpandoc_result_new(int status, char *output, size_t output_len,
+                                    char *error_kind, char *error_message, char *log)
+{
+    pandoc_result *r = calloc(1, sizeof *r);
+    if (r == NULL) {
+        free(output);
+        free(error_kind);
+        free(error_message);
+        free(log);
+        return NULL;
+    }
+    r->status = status;
+    r->output = output;
+    r->output_len = output_len;
+    r->error_kind = error_kind;
+    r->error_message = error_message;
+    r->log = log;
+    return r;
 }
 
 pandoc_buffer *libpandoc_buffer_new(void)

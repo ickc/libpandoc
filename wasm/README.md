@@ -4,7 +4,7 @@ libpandoc's C ABI (`include/libpandoc.h`) built by GHC's wasm backend as a
 WASI reactor, for JavaScript hosts (browser, Node.js) and Python in Pyodide.
 It uses the same pandoc entry points as upstream's `pandoc.wasm` and the
 same build recipe (`cabal-wasm.project`, the patches in `wasm/patches`, from
-pandoc 3.14's `cabal.project`).
+pandoc 3.15's `cabal.project`).
 
 ```sh
 scripts/build-wasm.sh              # dist/wasm/libpandoc.wasm (needs ~/.ghc-wasm)
@@ -175,9 +175,9 @@ PYODIDE=... PANIR_WHEEL=... node wasm/test-pyodide.mjs   # Python filters in Pyo
   What changes for a filter's author, against the same functions apart
   (`test.mjs` shows each):
   - the next function is given exactly what the one before returned, not
-    pandoc's reading of it: the metadata's keys in the order the function
-    put them (pandoc writes them sorted), and a node put in two places by
-    reference is one object, so changed in place it changes in both
+    pandoc's reading of it: a raw function's text as written (pandoc
+    writes its own), and a node put in two places by reference is one
+    object, so changed in place it changes in both
     places, where apart they would be two copies;
   - a document pandoc would refuse (a node it doesn't know) is refused
     when the run ends, not after the function that made it: a later
