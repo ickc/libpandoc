@@ -103,7 +103,7 @@ import Text.Pandoc.Class (FileInfo (..), PandocIO, PandocMonad, addToFileTree,
 import Text.Pandoc.Options (ReaderOptions (..), def)
 import Text.Pandoc.Readers (Reader (..), getReader)
 import Text.Pandoc.Shared (tabFilter)
-import Text.Pandoc.Definition (Pandoc)
+import Text.Pandoc.Definition (Pandoc, decodePandoc)
 import Text.Pandoc.Error (PandocError (..), handleError, renderError)
 import Text.Pandoc.Extensions (Extension (Ext_citations), disableExtension,
                                enableExtension, extensionEnabled,
@@ -124,6 +124,7 @@ import Text.Pandoc.Scripting (ScriptingEngine (..))
 import qualified Text.Pandoc.UTF8 as UTF8
 import Text.Pandoc.Version (pandocVersionText)
 
+import LibPandoc.Metadata (orderedMetadata)
 import qualified LibPandoc.Panclude as Panclude
 import LibPandoc.Query (query)
 import LibPandoc.Untrusted (Call (..), untrusted, untrustedQuery)
@@ -197,7 +198,7 @@ hsConvertFilters optPtr optLen inPtr inLen hasIn filters nFilters = respond $ do
         (named, v4') <- Panclude.filterEntries v4
         v5 <- callbackFilters (fromIntegral nFilters) v4'
         f <- Aeson.parseEither Aeson.parseJSON v5
-        let opts = f defaultOpts
+        opts <- orderedMetadata ["metadata"] json (f defaultOpts)
         when (isJust given && not (optSandbox opts)) $
           Left "\"citeproc-files\" needs pandoc's sandbox (\"sandbox\": true, or \"untrusted\"): without it citeproc reads the files from the disk"
         pure (limit, token, isUntrusted, fromMaybe [] given, (hostRoots, named), opts)
@@ -413,7 +414,7 @@ runJSONFilter opts fenv args f doc = do
       r <- trySync $ pipeProcess (Just env') f' args' (Aeson.encode doc)
       pure $ case r of
         Left (e :: SomeException) -> failed (T.pack (show e))
-        Right (ExitSuccess, out) -> either (failed . T.pack) Right (Aeson.eitherDecode' out)
+        Right (ExitSuccess, out) -> either (failed . T.pack) Right (decodePandoc out)
         Right (ExitFailure ec, _) ->
           failed ("Filter returned error status " <> T.pack (show ec))
 #endif
@@ -446,7 +447,7 @@ runCallback filters k opts env args doc = bracket bufferNew bufferFree $ \buf ->
          else B.packCStringLen . (,) p . fromIntegral =<< bufferLen buf
   pure $ if status /= 0
     then Left $ TE.decodeUtf8With TE.lenientDecode out
-    else case Aeson.eitherDecodeStrict out of
+    else case decodePandoc (BL.fromStrict out) of
       Left e -> Left $ "the filter returned an invalid document: " <> T.pack e
       Right d -> Right d
 
@@ -481,10 +482,10 @@ hsReadMany ptr len = respond $ do
           (\opts -> (fromMaybe (Aeson.object []) opts, o)) <$> o Aeson..:? "options"
         (limit, optsV1) <- timeLimit optsV
         (token, optsV') <- cancelToken . snd =<< untrusted ReadMany optsV1
-        flip Aeson.parseEither optsV' $ \_ -> do
-          f <- Aeson.parseJSON optsV'
-          inputs <- o Aeson..: "inputs"
-          pure (limit, token, f defaultOpts, inputs)
+        (f, inputs) <- flip Aeson.parseEither optsV' $ \_ ->
+          (,) <$> Aeson.parseJSON optsV' <*> o Aeson..: "inputs"
+        opts <- orderedMetadata ["options", "metadata"] json (f defaultOpts)
+        pure (limit, token, opts, inputs)
   case parsed of
     Left e -> throwIO $ PandocOptionError $ T.pack e
     Right (limit, token, opts, inputs) -> do

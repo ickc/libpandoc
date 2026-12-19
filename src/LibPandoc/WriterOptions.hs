@@ -89,7 +89,7 @@ writerOptionsVariable w
     json = writerOptionsJSON w
     full = encode json
 
--- | Every field of 'WriterOptions', by position (39 in pandoc 3.14): this
+-- | Every field of 'WriterOptions', by position (39 in pandoc 3.15): this
 -- stops compiling when pandoc adds a field or removes one, so that
 -- 'writerOptionsJSON' is looked at again at a pandoc bump (a field
 -- renamed or removed stops it compiling too). Not encoded:

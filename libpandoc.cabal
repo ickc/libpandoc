@@ -28,9 +28,9 @@ common deps
                     directory,
                     filepath,
                     mtl,
-                    pandoc >= 3.9 && < 4,
+                    pandoc >= 3.15 && < 4,
                     pandoc-lua-engine,
-                    pandoc-types >= 1.23 && < 1.24,
+                    pandoc-types >= 1.24 && < 1.25,
                     scientific,
                     skylighting,
                     temporary,
@@ -43,7 +43,8 @@ common deps
 library
   import:           deps
   hs-source-dirs:   src
-  exposed-modules:  LibPandoc.Panclude
+  exposed-modules:  LibPandoc.Metadata
+                    LibPandoc.Panclude
                     LibPandoc.Query
                     LibPandoc.Result
                     LibPandoc.Untrusted

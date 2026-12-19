@@ -144,12 +144,15 @@ extern "C" {
  * alone in its paragraph with include becomes a div holding the paragraph
  * and the file's blocks (it was left alone), an image naming media an
  * included file's reader put in the media bag keeps that name (it got the
- * include's directory in front), and a file is read once in a conversion).
+ * include's directory in front), and a file is read once in a conversion;
+ * 1.18: changes of meaning, with pandoc 3.15: the options' "metadata" keeps
+ * the order of its fields (as a defaults file's), and so does a document
+ * a JSON or callback filter returns; pandoc's own were kept by pandoc).
  * The pandoc inside has
  * its own version, and so does its document AST: pandoc_query "version"
  * and "api-version". */
 #define LIBPANDOC_ABI_VERSION_MAJOR 1
-#define LIBPANDOC_ABI_VERSION_MINOR 17
+#define LIBPANDOC_ABI_VERSION_MINOR 18
 #define LIBPANDOC_ABI_VERSION (LIBPANDOC_ABI_VERSION_MAJOR * 1000 + LIBPANDOC_ABI_VERSION_MINOR)
 
 /* Its layout is part of the ABI: hosts of libpandoc.wasm read it from the
@@ -625,8 +628,8 @@ LIBPANDOC_API int pandoc_main(int argc, const char *const *argv,
 LIBPANDOC_API pandoc_result *pandoc_read_many(const char *request, size_t request_len);
 
 /* Ask pandoc for information. query is a JSON object with a "query" key:
- *   {"query": "version"}                  pandoc version, e.g. "3.14"
- *   {"query": "api-version"}              pandoc-types API version, [1,23,1]
+ *   {"query": "version"}                  pandoc version, e.g. "3.15"
+ *   {"query": "api-version"}              pandoc-types API version, [1,24]
  *   {"query": "input-formats"}            list of reader names
  *   {"query": "output-formats"}           list of writer names
  *   {"query": "highlight-languages"}      list of languages

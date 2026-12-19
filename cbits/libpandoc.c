@@ -193,7 +193,11 @@ static void start_runtime(void)
      * command line or GHCRTS is ignored: a bad RTS option makes the RTS exit
      * the process, which a library must never do to its host. The RTS must
      * not take over the host's signal handling (Python's KeyboardInterrupt,
-     * for one). -A8m is what upstream's pandoc binary uses. -N1: one
+     * for one). -A8m -O64m is what upstream's pandoc binary uses (3.15):
+     * an old generation of at least 64 MB, so that the major collections
+     * while a document is built are skipped; pandoc's manual converts in
+     * 0.10 s instead of 0.14 (its changelog 0.51 instead of 0.57), the
+     * process 48 MB bigger, and big documents (10 MB) the same. -N1: one
      * capability to start with (starting 32 costs ~40 ms, for a program
      * that may never use them); more come when first used in parallel (see
      * enter()). Parallel GC, but -qi1: not waking capabilities that were
@@ -218,7 +222,7 @@ static void start_runtime(void)
      * memory and exits the instance (the host reports it: core.mjs). */
     conf.rts_opts = "-A8m -H64m -M3584m";
 #else
-    conf.rts_opts = "-A8m -N1 -qi1 --install-signal-handlers=no"
+    conf.rts_opts = "-A8m -O64m -N1 -qi1 --install-signal-handlers=no"
 #ifdef _WIN32
                     " --install-seh-handlers=no"
 #endif

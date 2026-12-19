@@ -143,6 +143,20 @@ int main(int argc, char **argv)
     if (r) printf("      log: %.160s\n", r->log);
     pandoc_result_free(r);
 
+    /* the options' metadata in its order (as a defaults file's, pandoc
+     * 3.15), maps in maps and in lists too */
+    {
+        const char *o = "{\"to\": \"markdown\", \"standalone\": true, \"metadata\":"
+                        " {\"zz\": \"1\", \"aa\": \"2\", \"mm\": {\"y\": \"1\", \"b\": \"2\"},"
+                        " \"l\": [{\"q\": \"1\", \"c\": \"2\"}]}}";
+        r = pandoc_convert(o, strlen(o), "x\n", 2);
+        check(r && r->status == 0
+              && strcmp(r->output, "---\nzz: 1\naa: 2\nmm:\n  y: 1\n  b: 2\nl:\n- q: 1\n  c: 2\n---\n\nx\n") == 0,
+              "options: the metadata's order is kept");
+        if (r && r->output) printf("      %s", r->output);
+        pandoc_result_free(r);
+    }
+
     /* callback filters */
     {
         int calls = 0, nested_ok = 0;
@@ -166,6 +180,17 @@ int main(int argc, char **argv)
         r = pandoc_convert_filters(o2, strlen(o2), md, strlen(md), fs, 4);
         check(r && r->status == 0 && strstr(r->output, "<em>WORLD</em>") && calls == 2,
               "callback filter: changes the document, in order");
+        pandoc_result_free(r);
+
+        /* a document back from a filter keeps its metadata's order
+         * (pandoc 3.15) */
+        const char *om = "{\"to\": \"markdown\", \"standalone\": true,"
+                         " \"filters\": [{\"type\": \"callback\", \"index\": 0}]}";
+        const char *mmd = "---\nzz: 1\naa: 2\nmm: {y: 1, b: 2}\n---\nx\n";
+        r = pandoc_convert_filters(om, strlen(om), mmd, strlen(mmd), fs, 4);
+        check(r && r->status == 0
+              && strcmp(r->output, "---\nzz: 1\naa: 2\nmm:\n  y: 1\n  b: 2\n---\n\nx\n") == 0,
+              "callback filter: the metadata's order is kept");
         pandoc_result_free(r);
 
         const char *o3 = "{\"to\": \"html\", \"filters\": [{\"type\": \"callback\", \"index\": 2}]}";
@@ -452,7 +477,7 @@ int main(int argc, char **argv)
         pandoc_result_free(r);
     }
 
-    /* smoke API.json: also save the pandoc API version, e.g. [1,23,1,2] */
+    /* smoke API.json: also save the pandoc API version, e.g. [1,24] */
     if (argc > 1) {
         const char *aq = "{\"query\": \"api-version\"}";
         FILE *f = fopen(argv[1], "wb");
