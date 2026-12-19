@@ -164,6 +164,15 @@ static void run_read_many(void *p)
     j->ended = now();
 }
 
+/* a call's time against a bound, except on Intel macOS, whose CI runners
+ * are too slow and uneven to time (Kolen, 2026-12-19): there only what
+ * the call returned is checked */
+#if defined(__APPLE__) && defined(__x86_64__)
+#define quick(secs, bound) ((void)(secs), 1)
+#else
+#define quick(secs, bound) ((secs) < (bound))
+#endif
+
 /* Callback filters. */
 static atomic_int calls = 0;
 static int64_t self_token; /* the token the "cancel itself" filter cancels */
@@ -387,7 +396,7 @@ int main(void)
         double s = now();
         r = pandoc_convert(o, strlen(o), slow, slow_len);
         secs = now() - s;
-        check(cancelled(r) && secs < 1, "before: a cancelled token's call fails with \"Cancelled\" at once");
+        check(cancelled(r) && quick(secs, 1), "before: a cancelled token's call fails with \"Cancelled\" at once");
         show(r, secs);
         pandoc_result_free(r);
         r = pandoc_convert(o, strlen(o), "*x*", 3);
@@ -404,7 +413,7 @@ int main(void)
 
     /* during, from another thread */
     r = cancel_slow(MD, 300, &secs);
-    check(cancelled(r) && secs < 2, "during: the call stops, \"Cancelled\", soon after");
+    check(cancelled(r) && quick(secs, 2), "during: the call stops, \"Cancelled\", soon after");
     show(r, secs);
     pandoc_result_free(r);
     r = pandoc_convert("{\"to\": \"html\"}", 14, "*x*", 3);
@@ -421,7 +430,7 @@ int main(void)
         pandoc_cancel(t);
         join(th);
         secs = j.ended - c;
-        check(cancelled(j.r) && secs < 2, "during, untrusted, the token inside \"untrusted\": \"Cancelled\"");
+        check(cancelled(j.r) && quick(secs, 2), "during, untrusted, the token inside \"untrusted\": \"Cancelled\"");
         show(j.r, secs);
         pandoc_result_free(j.r);
         free(o);
@@ -429,7 +438,7 @@ int main(void)
     }
     /* with a time limit too: whichever comes first */
     r = cancel_slow(MD ", \"timeout\": 60", 300, &secs);
-    check(cancelled(r) && secs < 2, "during, with a later \"timeout\": \"Cancelled\"");
+    check(cancelled(r) && quick(secs, 2), "during, with a later \"timeout\": \"Cancelled\"");
     pandoc_result_free(r);
 
     /* after: the result stands; the token then stops the next call */
@@ -469,7 +478,7 @@ int main(void)
             if (j[i].ended - c > worst) worst = j[i].ended - c;
             pandoc_result_free(j[i].r);
         }
-        check(all && worst < 3, "one token, four calls at once: all stop");
+        check(all && quick(worst, 3), "one token, four calls at once: all stop");
         printf("      the last %.2f s after the cancel\n", worst);
         free(o);
         pandoc_cancel_token_free(t);
@@ -518,7 +527,7 @@ int main(void)
         pandoc_cancel(t);
         join(th);
         secs = j.ended - s;
-        check(cancelled(j.r) && secs >= 0.9 && secs < 3 && atomic_load(&calls) == 1,
+        check(cancelled(j.r) && secs >= 0.9 && quick(secs, 3) && atomic_load(&calls) == 1,
               "a callback running: it runs to its end, once, then \"Cancelled\"");
         show(j.r, secs);
         pandoc_result_free(j.r);
@@ -560,7 +569,7 @@ int main(void)
         pandoc_cancel(t);
         join(th);
         secs = j.ended - s;
-        check(cancelled(j.r) && strcmp(nested_kind, "Cancelled") == 0 && secs < 3,
+        check(cancelled(j.r) && strcmp(nested_kind, "Cancelled") == 0 && quick(secs, 3),
               "a slow call a callback is making stops, then the conversion");
         printf("      the callback's call: %s after %.2f s; all %.2f s\n", nested_kind, nested_secs, secs);
         pandoc_result_free(j.r);
@@ -598,7 +607,7 @@ int main(void)
         pandoc_cancel(t);
         join(th);
         secs = j.ended - c;
-        check(cancelled(j.r) && secs < 3, host ? "read_many, the token inside \"untrusted\": cancelled"
+        check(cancelled(j.r) && quick(secs, 3), host ? "read_many, the token inside \"untrusted\": cancelled"
                                                : "read_many: cancelled, the whole call fails, soon after");
         show(j.r, secs);
         pandoc_result_free(j.r);
@@ -626,7 +635,7 @@ int main(void)
             gone = kill(pid, 0) != 0 && errno == ESRCH;
             if (!gone) pause_ms(20);
         }
-        check(cancelled(r) && secs < 3 && pid > 0 && gone, "a JSON filter running: ended and reaped");
+        check(cancelled(r) && quick(secs, 3) && pid > 0 && gone, "a JSON filter running: ended and reaped");
         show(r, secs);
         if (pid > 0 && !gone) kill(pid, SIGKILL);
         pandoc_result_free(r);

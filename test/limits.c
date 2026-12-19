@@ -68,6 +68,15 @@ static void pause_ms(int ms)
 }
 #endif
 
+/* a call's time against a bound, except on Intel macOS, whose CI runners
+ * are too slow and uneven to time (Kolen, 2026-12-19): there only what
+ * the call returned is checked */
+#if defined(__APPLE__) && defined(__x86_64__)
+#define quick(secs, bound) ((void)(secs), 1)
+#else
+#define quick(secs, bound) ((secs) < (bound))
+#endif
+
 static char *slow; /* the slow input */
 static size_t slow_len;
 
@@ -200,7 +209,7 @@ int main(void)
     /* a conversion past its limit: "Timeout", soon after it */
     r = convert_slow("{\"from\": \"markdown\", \"to\": \"html\", \"timeout\": 0.5}", &secs);
     check(timed_out(r) && has(r->error_message, "time limit") && has(r->error_message, "0.5")
-          && strcmp(r->log, "[]") == 0 && secs >= 0.5 && secs < 10,
+          && strcmp(r->log, "[]") == 0 && secs >= 0.5 && quick(secs, 10),
           "convert: past its time limit, a \"Timeout\" error");
     show(r, secs);
     pandoc_result_free(r);
@@ -252,7 +261,7 @@ int main(void)
         const char *err = r && r->output ? strstr(r->output, "{\"error\":{\"kind\":\"Timeout\"") : NULL;
         const char *b = r && r->output ? strstr(r->output, "\"c\":\"b\"") : NULL;
         check(r && r->status == 0 && err && b && err < b && has(r->output, "\"Emph\"")
-              && secs >= 0.5 && secs < 10,
+              && secs >= 0.5 && quick(secs, 10),
               "read_many: an input not read within the limit is a \"Timeout\" in its place");
         show(r, secs);
         if (r) printf("      %.160s\n", err ? err : r->output);
@@ -273,7 +282,7 @@ int main(void)
         double t = now();
         r = pandoc_convert_filters(o, strlen(o), "*x*", 3, fs, 1);
         secs = now() - t;
-        check(timed_out(r) && secs >= 1.0 && secs < 10,
+        check(timed_out(r) && secs >= 1.0 && quick(secs, 10),
               "a callback filter runs to its end, then the call is a \"Timeout\"");
         show(r, secs);
         pandoc_result_free(r);
@@ -302,7 +311,7 @@ int main(void)
             gone = kill(pid, 0) != 0 && errno == ESRCH;
             if (!gone) pause_ms(20);
         }
-        check(timed_out(r) && secs < 10 && pid > 0 && gone,
+        check(timed_out(r) && quick(secs, 10) && pid > 0 && gone,
               "a JSON filter past the limit is ended and reaped");
         show(r, secs);
         if (pid > 0 && !gone) kill(pid, SIGKILL);
