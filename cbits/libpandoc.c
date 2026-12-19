@@ -360,6 +360,29 @@ void pandoc_buffer_set(pandoc_buffer *out, const char *data, size_t len)
     out->len = len;
 }
 
+/* A pandoc_result for the Haskell side (LibPandoc.Result), which gives it
+ * malloc'd, NUL-terminated strings (error_kind and error_message NULL on
+ * success); the result owns them. NULL if out of memory, the strings freed. */
+pandoc_result *libpandoc_result_new(int status, char *output, size_t output_len,
+                                    char *error_kind, char *error_message, char *log)
+{
+    pandoc_result *r = calloc(1, sizeof *r);
+    if (r == NULL) {
+        free(output);
+        free(error_kind);
+        free(error_message);
+        free(log);
+        return NULL;
+    }
+    r->status = status;
+    r->output = output;
+    r->output_len = output_len;
+    r->error_kind = error_kind;
+    r->error_message = error_message;
+    r->log = log;
+    return r;
+}
+
 pandoc_buffer *libpandoc_buffer_new(void)
 {
     return calloc(1, sizeof(pandoc_buffer));
