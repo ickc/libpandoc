@@ -243,7 +243,7 @@ PYODIDE=... PANIR_WHEEL=... node wasm/test-pyodide.mjs   # Python filters in Pyo
   (`browser_wasi_shim`, in the browser and Node alike): by default none,
   as a wasm filter is for code not trusted, and none of the process's
   environment variables (below). In Node,
-  `LIBPANDOC_WASM_DIRS` gives some, as pandocrs, pandocpy and pandocjl
+  `LIBPANDOC_WASM_DIRS` gives some, as pandocrs and pandocpy
   take it: directories as `PATH` lists them (`:`, on Windows `;`; unset
   or empty: none), read-only (`node-dir.mjs`: a link or `..` leaving one
   is refused). One that doesn't exist or isn't a directory fails the
@@ -301,8 +301,8 @@ PYODIDE=... PANIR_WHEEL=... node wasm/test-pyodide.mjs   # Python filters in Pyo
   process's when the filter runs) or an object of names and values
   (anywhere: a browser has no process environment, so there only names
   with values work, and names alone are an error); `[]` or `{}`: none. In
-  Node, by default, `LIBPANDOC_WASM_ENV` names some, as pandocrs, pandocpy
-  and pandocjl take it: names separated by commas (empty entries skipped;
+  Node, by default, `LIBPANDOC_WASM_ENV` names some, as pandocrs
+  and pandocpy take it: names separated by commas (empty entries skipped;
   one the process doesn't have is left out), read with their values when
   the filter runs, as `LIBPANDOC_WASM_DIRS` is; an `env` given
   replaces it. A name that can't be a variable's (with `=`, a NUL or
