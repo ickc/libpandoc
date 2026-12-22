@@ -5,7 +5,7 @@ The versions here are the C interface's (`LIBPANDOC_ABI_VERSION`,
 changes what something means. The package has a version of its own, and
 names the pandoc it embeds.
 
-## 1.20 (package 0.1.0, unreleased)
+## 1.20 (package 0.1.0, 2026-12-22)
 
 The first release. The minor versions below were `main`'s before it, never
 released; the bindings check for them, so the number goes on.
