@@ -86,7 +86,7 @@ const BINARY_WRITERS = new Set(["docx", "odt", "epub", "epub2", "epub3", "pptx",
 function binaryOutput(options) {
   const to = options?.to ?? options?.writer ?? "html";
   if (typeof to !== "string" || to.toLowerCase().includes(".lua")) return false; // a Lua writer
-  return BINARY_WRITERS.has(to.split(/[+-]/, 1)[0]);
+  return BINARY_WRITERS.has(to.replace(/^pandoc:/, "").split(/[+-]/, 1)[0]);
 }
 
 // What libpandoc reads with: the conversion's options that apply to

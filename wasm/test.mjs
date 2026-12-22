@@ -678,6 +678,8 @@ test("a format of the caller's, wherever pandoc takes one (1.20)", async () => {
   assert.equal(p.convert({ from: "commonmark", to: "pandoc:html" }, "*a*"), "<p><em>a</em></p>\n");
   assert.equal(p.convert({ from: "pandoc:commonmark", to: "html" }, "*a*"), "<p><em>a</em></p>\n");
 
+  assert.ok(p.convert({ from: "toy", to: "pandoc:docx" }, "a") instanceof Uint8Array);
+
   // writing: a fragment without metadata, a document with it
   const doc = "---\ntitle: T\n---\n\na";
   assert.equal(p.convert({ from: "markdown", to: "toy" }, doc), "Para: a\n");
@@ -709,6 +711,9 @@ test("a format of the caller's, wherever pandoc takes one (1.20)", async () => {
                          '::: {include="/tmp/part.toy" format="toy"}\n:::\n'), /\*in the part\*/);
   assert.equal(p.abi.convertArgs(["-f", "toy", "-t", "html"], "*a*")[1].length, "<p>*a*</p>\n".length);
   assert.equal(p.convert({ from: "toy", to: "html", untrusted: true }, "a"), "<p>a</p>\n");
+  assert.equal(p.convert({ from: "mine:commonmark", to: "pandoc:html", untrusted: true }, "a"), "<p>a</p>\n");
+  for (const to of ["pdf", "pandoc:pdf", "libpandoc:format/toy.lua", "pandoc:x.lua"])
+    assert.throws(() => p.convert({ from: "toy", to, untrusted: true }, "a"), /not allowed for untrusted code: to/);
 
   // what it refuses, in its words
   for (const options of [{ from: "toy+refused" }, { to: "toy+refused" }])
