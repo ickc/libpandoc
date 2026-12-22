@@ -184,7 +184,8 @@ jobs:
 
       # panclude's conformance cases against the include step built in
       # (test/panclude.mjs), through pandoc_main (test/command.c). panclude
-      # at its HEAD on purpose (the owner's own)
+      # at its HEAD on purpose (the owner's own); for a pull request, its
+      # branch of the same name if it has one
       - name: panclude's cases
         if: matrix.subdir == 'linux-64' || runner.os == 'macOS'
         run: |
@@ -192,9 +193,16 @@ jobs:
             Linux) cc -Wall -o dist/command test/command.c -Idist/include -Ldist/lib -lpandoc -Wl,-rpath,'$ORIGIN/lib' ;;
             macOS) cc -Wall -o dist/command test/command.c -Idist/include -Ldist/lib -lpandoc -Wl,-rpath,@executable_path/lib ;;
           esac
-          git clone --depth 1 https://github.com/ickc/panclude "$RUNNER_TEMP/panclude"
+          ref=main
+          if [ -n "$GITHUB_HEAD_REF" ] && git ls-remote --exit-code --heads https://github.com/ickc/panclude "$GITHUB_HEAD_REF" >/dev/null; then
+            ref=$GITHUB_HEAD_REF
+          fi
+          echo "panclude at $ref"
+          git clone --depth 1 --branch "$ref" https://github.com/ickc/panclude "$RUNNER_TEMP/panclude"
           node --version
           PANCLUDE="$RUNNER_TEMP/panclude" LIBPANDOC_COMMAND="$PWD/dist/command" node --test test/panclude.mjs
+          # and random documents: the step built in against panclude.lua
+          python3 test/panclude-compare.py dist/command "$RUNNER_TEMP/panclude" 2000
           rm dist/command
 
       - name: Show size
@@ -258,11 +266,16 @@ jobs:
 
       # panclude's conformance cases against the include step, pandoc_main in
       # libpandoc.wasm (test/panclude.mjs). panclude at its HEAD on purpose
-      # (the owner's own)
+      # (the owner's own; for a pull request, as above)
       - name: panclude's cases in Node
         run: |
           source ~/.ghc-wasm/env
-          git clone --depth 1 https://github.com/ickc/panclude "$RUNNER_TEMP/panclude"
+          ref=main
+          if [ -n "$GITHUB_HEAD_REF" ] && git ls-remote --exit-code --heads https://github.com/ickc/panclude "$GITHUB_HEAD_REF" >/dev/null; then
+            ref=$GITHUB_HEAD_REF
+          fi
+          echo "panclude at $ref"
+          git clone --depth 1 --branch "$ref" https://github.com/ickc/panclude "$RUNNER_TEMP/panclude"
           PANCLUDE="$RUNNER_TEMP/panclude" node --test test/panclude.mjs
 
       # Rust filters compiled to wasm (libpandoc-rs's examples, WASI
