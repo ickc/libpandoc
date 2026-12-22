@@ -35,7 +35,7 @@ JavaScript on libpandoc.wasm ([`wasm/`](wasm/README.md)).
 | `pandoc_main(argc, argv, filters_json, filters, n)` | the `pandoc` command in process (standard input and output, pandoc's exit status), `pandoc lua` too |
 | `pandoc_result_free(r)` | frees a result: output bytes, typed error, and pandoc's log as JSON |
 | `pandoc_set_num_threads(n)` | the number of threads pandoc grows to (below) |
-| `pandoc_cancel_token_new()`, `pandoc_cancel(t)`, `pandoc_cancel_token_free(t)` | stop a running call from another thread (1.13: below) |
+| `pandoc_cancel_token_new()`, `pandoc_cancel(t)`, `pandoc_cancel_token_free(t)` | stop a running call from another thread (below) |
 | `pandoc_init()`, `pandoc_shutdown()` | start the runtime (implicit), stop it (at the end, optional) |
 | `pandoc_abi_version()` | the loaded library's interface version |
 
@@ -44,7 +44,7 @@ handlers, and every Haskell exception becomes an error result (or
 `pandoc_main`'s status): a pandoc error, a bad option or argument, or a
 broken pipe doesn't end the host process (SIGPIPE, from a JSON filter or
 another program pandoc writes to that exits early, is blocked in the
-threads that run pandoc, 1.12: at `pandoc_init`). What can still end it: running out
+threads that run pandoc: at `pandoc_init`). What can still end it: running out
 of memory (the runtime can't recover from that inside a library, and there
 is no memory limit per call: below), and a Lua filter's or script's
 `os.exit`; and what stays the host's (Lua's `print` writes to standard
@@ -60,24 +60,25 @@ thread's call runs, or `pandoc_read_many` with several inputs), so a
 program converting one document at a time doesn't pay for them. The number
 is fixed from then on: `pandoc_set_num_threads` sets it only before (from
 any thread, also from several at once), and afterwards returns the number
-in effect (1.9: changing it while conversions ran now and then hung GHC's
-runtime). `{"query": "num-threads"}` tells it. On a 16-core, 32-thread
+in effect. `{"query": "num-threads"}` tells it. On a 16-core, 32-thread
 CPU, 16 threads were as fast as 32 or faster: set it to the number of
 physical cores for throughput. Several first calls at once in a process
 now and then fail with `Exception: <<loop>>` although nothing loops (GHC
 9.10's runtime loses a wakeup: GHC #26324, fixed in 9.12.5 and 9.14.2), so
-libpandoc makes such a call again, up to three times (1.10), unless it was
+libpandoc makes such a call again, up to three times, unless it was
 given no input; a callback filter may then run twice.
 
-Versions: `LIBPANDOC_ABI_VERSION_MAJOR`/`_MINOR` (and `pandoc_abi_version()`)
-are this C interface's own, 1.18 now; the embedded pandoc's version and its
-AST's are `pandoc_query` "version" and "api-version". Packages of libpandoc
-are versioned as the pandoc they embed. The rule: a binding built for
-MAJOR.MINOR works with a library of the same MAJOR and a MINOR at least as
-large, and checks it when it loads the library (or libpandoc.wasm), against
-the MINOR it relies on; MINOR also marks changes of meaning, listed in the
-header. `pandoc_shutdown` is optional and has hazards (the header): most
-programs never call it.
+Versions: `LIBPANDOC_ABI_VERSION_MAJOR`/`_MINOR` (and
+`pandoc_abi_version()`) are this C interface's own, 1.18 now; the embedded
+pandoc's version and its AST's are `pandoc_query` "version" and
+"api-version". Packages of libpandoc have a version of their own, and name
+the pandoc they embed. The rule: a binding built for MAJOR.MINOR works with
+a library of the same MAJOR and a MINOR at least as large, and checks it
+when it loads the library (or libpandoc.wasm), against the MINOR it relies
+on; MINOR also marks changes of meaning, listed in
+[`CHANGELOG.md`](CHANGELOG.md). MAJOR is in the library's file name, so a
+program linked with one never loads another. `pandoc_shutdown` is optional
+and has hazards (the header): most programs never call it.
 
 The ABI doesn't change with pandoc. What changes with pandoc crosses it
 as formats pandoc itself defines: defaults-file options, and the JSON AST
@@ -102,29 +103,28 @@ on. Anything else fails with a `PandocOptionError` naming it: filters
 files, `data-dir`, `bibliography`, `csl`, ... So only
 pandoc's own code runs, and it reads nothing but the input and pandoc's
 own data: not the user data directory's templates, reference documents,
-abbreviations, translations or styles (1.10). `PANDOC_DATA_DIRS` is
+abbreviations, translations or styles. `PANDOC_DATA_DIRS` is
 honoured, by design: the environment is the host's own configuration, not
 something untrusted options choose (the header says what is read from it);
 a host that wants none of it doesn't set it. `citeproc` is
-allowed (1.8), sandboxed as below, with the references in the document's
-metadata, or files given as their contents (`"citeproc-files"`, 1.14:
+allowed, sandboxed as below, with the references in the document's
+metadata, or files given as their contents (`"citeproc-files"`:
 below). Wasm filters' calls to pandoc are always untrusted. The list is
 `src/LibPandoc/Untrusted.hs`.
 
 The host writes `"untrusted"` itself, over whatever the code wrote, so
-its value is the host's. It may be an object (1.14) of what the host adds
+its value is the host's. It may be an object of what the host adds
 to the code's options: `"untrusted": {"cancel-token": N}` gives the host's
 cancel token (below), which a top-level `"cancel-token"` can't (the code
-could have written it: refused), and `{"panclude-roots": [...]}` (1.15)
+could have written it: refused), and `{"panclude-roots": [...]}`
 the include step's roots (below). `{}` is the same as `true`. Any other
 field, and any value but `true`, `false` or an object, is an error,
-in `pandoc_query` too (1.14; before, a query took such a value for
-trusted): nothing but `false` or no key is trusted.
+in `pandoc_query` too: nothing but `false` or no key is trusted.
 
 `"untrusted"` limits what the options may do, not how long or how much
 memory pandoc takes over a document: a few kilobytes of markdown can keep
 it busy for minutes, and a Typst loop or a zip bomb can take all memory.
-`"timeout": seconds` (1.10; `pandoc_convert`, `pandoc_read_many`) stops a
+`"timeout": seconds` (`pandoc_convert`, `pandoc_read_many`) stops a
 call past its time with the error kind `"Timeout"`, and the process goes
 on. It stops pandoc's own code and JSON filters (terminated and reaped),
 but not code in a foreign call: a callback filter runs to its end first,
@@ -152,7 +152,7 @@ directory sandbox, is the whole conversion in libpandoc.wasm seeing only
 those directories (libpandoc itself refuses an object there, so a host
 without it fails rather than ignores it).
 
-`"sandbox": true` alone is pandoc's `--sandbox`, plus citeproc (1.8):
+`"sandbox": true` alone is pandoc's `--sandbox`, plus citeproc:
 pandoc runs its readers and writers in a sandbox, reading only the files
 the options name, but runs citeproc outside it, so a document's metadata
 (or LaTeX's `\bibliography`) could make it read any bibliography, CSL
@@ -164,7 +164,7 @@ fetched. So a bibliography given as metadata (`-M`, a metadata file, a
 filter) isn't read either, nor the data directory's `csl/`; name them
 in those options.
 
-Or give them as their contents (1.14): `"citeproc-files": {"refs.bib":
+Or give them as their contents: `"citeproc-files": {"refs.bib":
 "@book{...}", "style.csl": "<style ...>"}`, for a caller that reads the
 files itself (a wasm filter running citeproc: its calls to pandoc read no
 file). citeproc finds each as a file of that name, the name the
@@ -194,9 +194,9 @@ those directories exist: a container, or a virtual machine.
 
 ### The include step: panclude
 
-`"panclude"` among the filters (1.15) is
+`"panclude"` among the filters is
 [panclude](https://github.com/ickc/panclude): the `include` attribute of
-code blocks, divs and an image alone in its paragraph (1.17), run inside
+code blocks, divs and an image alone in its paragraph, run inside
 the conversion, so that every filter after it sees the files' content as
 if the document held it.
 
@@ -210,29 +210,26 @@ if the document held it.
 ![The fit, and its bands](#fig-bands){include="analysis.ipynb"}
 ````
 
-The file's content goes after the element's own (1.16; 1.15 replaced it):
-a code block keeps its text (say, a YAML header of options for the filter
-owning its class) and gets the file's text after it; with `raw="latex"`
-it becomes raw content; a div keeps its blocks and gets the file's, read
-as a document, after them. What the element holds isn't looked at. From
-1.17: a paragraph whose only inline is an image with `include` becomes a
-div holding the paragraph, which includes the file as a div written so
-does (the image keeps its target and its other attributes; in 1.16 it was
-left alone, as an image among other text still is); the media an included
+The file's content goes after the element's own : a code block keeps its
+text (say, a YAML header of options for the filter owning its class) and
+gets the file's text after it; with `raw="latex"` it becomes raw content; a
+div keeps its blocks and gets the file's, read as a document, after them.
+What the element holds isn't looked at. A paragraph whose only inline is an
+image with `include` becomes a div holding the paragraph, which includes the
+file as a div written so does (the image keeps its target and its other
+attributes; an image among other text is left alone); the media an included
 file's reader puts in pandoc's media bag (a notebook's outputs) keep the
-names it gave them, at every level, so the writer and `--extract-media`
-find them (in 1.16 the name got the include's directory in front, as an
-image's relative path does); and a file is read once in a conversion,
-however many elements include it, and parsed once for each format it is
-read as: every include of it sees the same content, or fails for the same
-reason. Nothing read is kept from one conversion to the next. Its
-specification (`SPEC.md` there, version 0.1) is the contract, and its cases
-run in this repository's CI against the step built in (`test/panclude.mjs`,
-natively and in libpandoc.wasm), as do random documents against the Lua
-filter (`test/panclude-compare.py`). Under stock pandoc, its Lua filter `panclude.lua`
-is the same behaviour, with what a Lua filter can do: it reads whatever
-the process can, and doesn't know the main reader's name (libpandoc tells
-it, `PANDOC_INPUT_FORMAT`).
+names it gave them, at every level, so the writer and `--extract-media` find
+them; and a file is read once in a conversion, however many elements include
+it, and parsed once for each format it is read as: every include of it sees
+the same content, or fails for the same reason. Nothing read is kept from
+one conversion to the next. Its specification (`SPEC.md` there, version 0.1)
+is the contract, and its cases run in this repository's CI against the step
+built in (`test/panclude.mjs`, natively and in libpandoc.wasm), as do random
+documents against the Lua filter (`test/panclude-compare.py`). Under stock
+pandoc, its Lua filter `panclude.lua` is the same behaviour, with what a Lua
+filter can do: it reads whatever the process can, and doesn't know the main
+reader's name (libpandoc tells it, `PANDOC_INPUT_FORMAT`).
 
 Turning it on: the name `panclude` among the filters, as `citeproc` is one:
 `"filters": ["panclude", "other.lua"]`, `-F panclude` on a command line
@@ -282,7 +279,7 @@ inside the directories the host opened.
 ### Cancelling a call
 
 So that a binding can stop a long conversion (Ctrl-C, a cancel button),
-1.13 has cancel tokens: `pandoc_cancel_token_new()` makes one (a number),
+there are cancel tokens: `pandoc_cancel_token_new()` makes one (a number),
 a call takes it as `"cancel-token": N` in its options (`pandoc_convert`,
 `pandoc_read_many`), and `pandoc_cancel(N)`, from any other thread, stops
 every call using it: they fail with the error kind `"Cancelled"`, as a
@@ -294,7 +291,7 @@ any number of calls until then, and is freed with
 and cancelling or freeing it does nothing. Untrusted options can't name a
 token (libpandoc can't tell the host's number from the code's); the host
 gives its own inside `"untrusted"`, which it writes itself:
-`"untrusted": {"cancel-token": N}` (1.14). Calls a callback filter makes
+`"untrusted": {"cancel-token": N}`. Calls a callback filter makes
 on its thread are cancelled with its conversion. The limits are
 `"timeout"`'s: not a callback (it runs to its end, then the call fails),
 not Lua, not a loop of pandoc's that doesn't allocate. These functions
@@ -319,13 +316,13 @@ JSON filters, and callbacks, are also told the input and output formats
 with extensions (`PANDOC_INPUT_FORMAT=commonmark_x-smart`,
 `PANDOC_OUTPUT_FORMAT=html5+smart`), which pandoc doesn't tell JSON filters
 yet; this follows a proposal to upstream (jgm/pandoc#11016), and will follow
-upstream's names if they differ. And the writer's options (1.10:
-`PANDOC_WRITER_OPTIONS`, a callback's `"writer-options"`), which pandoc
+upstream's names if they differ. And the writer's options
+(`PANDOC_WRITER_OPTIONS`, a callback's `"writer-options"`), which pandoc
 gives Lua filters only: Lua's fields and values, keyed as pandoc's JSON
 keys the reader's options (`number-sections`, `top-level-division`,
 `math-method`), so that a filter ported from Lua (`-N`,
 `--top-level-division`) finds what it read there. And whether pandoc's
-sandbox is on (1.13: `PANDOC_SANDBOX=true`, a callback's `"sandbox":
+sandbox is on (`PANDOC_SANDBOX=true`, a callback's `"sandbox":
 true`, also in `{"query": "parse-args"}`'s answer), however it was set
 (options, `--sandbox`, a defaults file, `"untrusted"`), so that a filter
 parsing the document's text through pandoc (`pandoc_read_many`) does it
@@ -370,8 +367,10 @@ cc test/smoke.c -Idist/include -Ldist/lib -lpandoc -Wl,-rpath,'$ORIGIN/lib' -o d
 ```
 
 `dist/` is then a relocatable prefix: `include/libpandoc.h`,
-`lib/libpandoc.so` (`.dylib`; `bin/pandoc.dll` on Windows) and
-`share/libpandoc/api-version.json`.
+`lib/libpandoc.so.1` with the link `libpandoc.so` for the compiler
+(`libpandoc.1.dylib` and `libpandoc.dylib` on macOS; `bin/pandoc.dll` on
+Windows) and `share/libpandoc/api-version.json`. A package that carries the
+library beside a program needs the numbered name only.
 
 On Linux, `scripts/merge-link.sh` (GHC's linker in the build) links the
 Haskell packages into `libpandoc.so` from their static archives, built

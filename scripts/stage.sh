@@ -2,10 +2,11 @@
 # Stage the built library into a self-contained prefix:
 #
 #   $1/include/libpandoc.h
-#   $1/lib/libpandoc.so            (.dylib on macOS; bin/pandoc.dll and
-#                                   lib/pandoc.def on Windows)
+#   $1/lib/libpandoc.so.1          (libpandoc.1.dylib on macOS; bin/pandoc.dll
+#                                   and lib/pandoc.def on Windows)
+#   $1/lib/libpandoc.so            (.dylib: a link to it, for the compiler)
 #   $1/lib/libpandoc/              (Linux, macOS: the Haskell shared libraries
-#                                   libpandoc.so needs; its RPATH points here)
+#                                   libpandoc needs; its RPATH points here)
 #   $1/share/libpandoc/api-version.json  (written by the smoke test)
 #   $1/share/libpandoc/examples/smoke.c
 #   $1/lib/pkgconfig/libpandoc.pc  (Linux, macOS; relative to itself)
@@ -19,6 +20,10 @@
 # shared. On macOS all of them are linked in, GHC's own included, leaving
 # only GHC's libffi. Either way the shared ones are copied next to it with
 # relative RPATHs. On Windows the DLL is standalone.
+#
+# The number in the library's name (its soname, its install name) is the C
+# interface's MAJOR: a program linked with it finds only a library whose
+# interface it knows.
 set -euo pipefail
 
 out=$1
@@ -34,6 +39,7 @@ if [[ "$(uname -s)" == Linux || "$(uname -s)" == Darwin ]]; then
 	# the C interface's version (pkg-config --atleast-version=1.14), not the
 	# cabal package's; pandoc's is in the description
 	version=$(awk '/#define LIBPANDOC_ABI_VERSION_MAJOR/ {M=$3} /#define LIBPANDOC_ABI_VERSION_MINOR/ {m=$3} END {print M "." m}' include/libpandoc.h)
+	major=${version%%.*}
 	cat >"$out/lib/pkgconfig/libpandoc.pc" <<-EOF
 	prefix=\${pcfiledir}/../..
 	libdir=\${prefix}/lib
@@ -50,15 +56,18 @@ fi
 case "$(uname -s)" in
 Linux)
 	lib=$(find dist-newstyle -name 'libpandoc.so.*.*.*' -path '*/f/pandoc/*' | head -1)
-	cp "$lib" "$out/lib/libpandoc.so"
+	so=libpandoc.so.$major
+	rm -f "$out"/lib/libpandoc.so*
+	cp "$lib" "$out/lib/$so"
+	ln -s "$so" "$out/lib/libpandoc.so"
 	# Release builds carry no symbol table beyond the exports (as distribution
 	# packages): 248 -> 178 MB. Before patchelf, which strip may undo.
-	strip --strip-unneeded "$out/lib/libpandoc.so"
-	patchelf --set-soname libpandoc.so "$out/lib/libpandoc.so"
+	strip --strip-unneeded "$out/lib/$so"
+	patchelf --set-soname "$so" "$out/lib/$so"
 	rm -rf "$out/lib/libpandoc"
 	mkdir -p "$out/lib/libpandoc"
 	# every Haskell library it loads (and GHC's libffi), resolved by the loader
-	ldd "$out/lib/libpandoc.so" | awk '/=> \// {print $3}' |
+	ldd "$out/lib/$so" | awk '/=> \// {print $3}' |
 		grep -E '/(libHS[^/]*|libffi[^/]*)$' | while read -r dep; do
 		cp -L "$dep" "$out/lib/libpandoc/"
 		chmod u+w "$out/lib/libpandoc/$(basename "$dep")"
@@ -66,12 +75,18 @@ Linux)
 	done
 	# RUNPATH isn't transitive: each library needs its own path to its
 	# siblings and to lib/ (gmp, zlib: from conda, or the system)
-	for so in "$out"/lib/libpandoc/*.so*; do
-		patchelf --set-rpath '$ORIGIN:$ORIGIN/..' "$so"
+	for dep in "$out"/lib/libpandoc/*.so*; do
+		patchelf --set-rpath '$ORIGIN:$ORIGIN/..' "$dep"
 	done
-	patchelf --set-rpath '$ORIGIN/libpandoc:$ORIGIN' "$out/lib/libpandoc.so"
+	patchelf --set-rpath '$ORIGIN/libpandoc:$ORIGIN' "$out/lib/$so"
+	# the header's functions and nothing else (scripts/merge-link.sh)
+	diff <(awk '/^EXPORTS/ {e = 1; next} e && NF {print $1}' libpandoc.def | sort) \
+		<(nm -D --defined-only "$out/lib/$so" | awk '{print $NF}' | sort) >&2 || {
+		echo "stage: $so exports other than libpandoc.def's" >&2
+		exit 1
+	}
 	n=$(find "$out/lib/libpandoc" -name 'libHS*' | wc -l)
-	echo "stage: libpandoc.so needs $n Haskell shared libraries"
+	echo "stage: $so needs $n Haskell shared libraries"
 	if ((n > 20)); then
 		echo "stage: expected the packages linked in (scripts/merge-link.sh)" >&2
 		exit 1
@@ -79,10 +94,13 @@ Linux)
 	;;
 Darwin)
 	lib=$(find dist-newstyle -name 'libpandoc.dylib' -path '*/f/pandoc/*' | head -1)
-	cp "$lib" "$out/lib/libpandoc.dylib"
+	dylib=libpandoc.$major.dylib
+	rm -f "$out"/lib/libpandoc*.dylib
+	cp "$lib" "$out/lib/$dylib"
+	ln -s "$dylib" "$out/lib/libpandoc.dylib"
 	# no local symbols, as on Linux (re-signed below)
-	strip -x "$out/lib/libpandoc.dylib"
-	install_name_tool -id @rpath/libpandoc.dylib "$out/lib/libpandoc.dylib"
+	strip -x "$out/lib/$dylib"
+	install_name_tool -id "@rpath/$dylib" "$out/lib/$dylib"
 	rm -rf "$out/lib/libpandoc"
 	mkdir -p "$out/lib/libpandoc"
 	shopt -s nullglob # it may need none
@@ -95,7 +113,7 @@ Darwin)
 		-name 'lib*.dylib' >"$index" 2>/dev/null || true
 	# Copy what libpandoc references, transitively (Haskell libraries, GHC's
 	# libffi, and gmp), and point every reference at @rpath.
-	todo=("$out/lib/libpandoc.dylib")
+	todo=("$out/lib/$dylib")
 	while ((${#todo[@]})); do
 		f=${todo[0]}
 		todo=("${todo[@]:1}")
@@ -123,19 +141,19 @@ Darwin)
 		done
 	done
 	rm -f "$index"
-	for f in "$out/lib/libpandoc.dylib" "$out"/lib/libpandoc/*.dylib; do
+	for f in "$out/lib/$dylib" "$out"/lib/libpandoc/*.dylib; do
 		for r in $(otool -l "$f" | awk '/LC_RPATH/{getline; getline; print $2}'); do
 			install_name_tool -delete_rpath "$r" "$f" 2>/dev/null
 		done
 	done
-	install_name_tool -add_rpath @loader_path/libpandoc "$out/lib/libpandoc.dylib" 2>/dev/null
+	install_name_tool -add_rpath @loader_path/libpandoc "$out/lib/$dylib" 2>/dev/null
 	for f in "$out"/lib/libpandoc/*.dylib; do
 		install_name_tool -add_rpath @loader_path "$f" 2>/dev/null
 	done
 	# modified binaries need re-signing on Apple Silicon
-	codesign --force -s - "$out/lib/libpandoc.dylib" "$out"/lib/libpandoc/*.dylib
+	codesign --force -s - "$out/lib/$dylib" "$out"/lib/libpandoc/*.dylib
 	n=$(find "$out/lib/libpandoc" -name 'libHS*' | wc -l | tr -d ' ')
-	echo "stage: libpandoc.dylib needs $n Haskell shared libraries"
+	echo "stage: $dylib needs $n Haskell shared libraries"
 	if ((n > 0)); then
 		echo "stage: expected the packages linked in (scripts/merge-link.sh)" >&2
 		exit 1
