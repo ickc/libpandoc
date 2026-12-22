@@ -112,7 +112,7 @@ extern "C" {
  * own version, and so does its document AST: pandoc_query "version" and
  * "api-version". */
 #define LIBPANDOC_ABI_VERSION_MAJOR 1
-#define LIBPANDOC_ABI_VERSION_MINOR 18
+#define LIBPANDOC_ABI_VERSION_MINOR 19
 #define LIBPANDOC_ABI_VERSION (LIBPANDOC_ABI_VERSION_MAJOR * 1000 + LIBPANDOC_ABI_VERSION_MINOR)
 
 /* libpandoc allocates it, and a later MINOR may add fields at its end: read
@@ -346,6 +346,15 @@ LIBPANDOC_API int pandoc_abi_version(void);
  * call's is a temporary directory of its own), a name pandoc doesn't look up
  * (above: "style" for csl: style).
  *
+ * "input-name": "FILE" (libpandoc's): the file the input given stands for,
+ * for a caller that has read or made it itself. Lua filters find it in
+ * PANDOC_STATE.input_files (otherwise "-", as for pandoc's standard
+ * input), and the include step takes it for the main document: relative
+ * paths start at its directory, its default root is that directory, and
+ * its messages name it. Nothing is read by that name, which need not exist,
+ * so untrusted options may give it. Any value but a string that isn't empty is
+ * a PandocOptionError, and so is the option without input.
+ *
  * The include step (libpandoc's): "panclude" among the
  * "filters" (and -F panclude on a command line: pandoc_convert_args,
  * pandoc_main) is panclude (https://github.com/ickc/panclude, whose SPEC.md
@@ -362,7 +371,8 @@ LIBPANDOC_API int pandoc_abi_version(void);
  * the reader made them. The name is reserved: a program named panclude is not
  * run (name it ./panclude). It reads files only inside its roots: by default
  * the main document's directory (its first input file's; the working directory
- * for standard input, and for input given to pandoc_convert), or with {"type":
+ * for standard input, and for input given to pandoc_convert without an
+ * "input-name"), or with {"type":
  * "panclude", "roots": ["DIR", ...]} those directories instead (relative ones
  * from the working directory; one that isn't a directory is a
  * PandocOptionError, also when nothing is included, and so is any field but

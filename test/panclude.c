@@ -167,6 +167,31 @@ int main(void)
           "the main document's directory is the root: .. leaving it is outside");
     pandoc_result_free(r);
 
+    /* the input given, with the file it stands for ("input-name", 1.19) */
+    r = convert("{\"to\": \"plain\", \"input-name\": \"pcl/in/none.md\", \"filters\": [\"panclude\"]}",
+                INC("x.txt") INC("../secret.txt"));
+    show(r);
+    check(r && r->status == 0 && has(r->output, "INSIDE-X") && clean(r)
+          && has(r->log, "cannot include \\\"../secret.txt\\\" in pcl/in/none.md: outside the roots"),
+          "\"input-name\": its directory is the root, though no such file is there");
+    pandoc_result_free(r);
+    write_file("pcl/name.lua", "function Pandoc(d)\n  return pandoc.Pandoc({pandoc.Para({pandoc.Str(\n"
+               "    #PANDOC_STATE.input_files .. ':' .. PANDOC_STATE.input_files[1])})})\nend\n");
+    r = convert("{\"to\": \"plain\", \"input-name\": \"pcl/in/none.md\", \"filters\": [\"pcl/name.lua\"]}", "x");
+    show(r);
+    check(r && r->status == 0 && has(r->output, "1:pcl/in/none.md"), "\"input-name\": a Lua filter's PANDOC_STATE.input_files");
+    pandoc_result_free(r);
+    r = convert("{\"to\": \"plain\", \"filters\": [\"pcl/name.lua\"]}", "x");
+    check(r && r->status == 0 && has(r->output, "1:-"), "... without it: -");
+    pandoc_result_free(r);
+    r = convert("{\"to\": \"plain\", \"untrusted\": true, \"input-name\": \"pcl/in/none.md\", \"filters\": [\"panclude\"]}",
+                INC("x.txt"));
+    check(r && r->status == 0 && !has(r->output, "INSIDE-X") && has(r->log, "in pcl/in/none.md: there are no roots"),
+          "\"input-name\" from untrusted options opens no root");
+    pandoc_result_free(r);
+    r = convert("{\"to\": \"plain\", \"input-files\": [\"pcl/in/doc.md\"], \"input-name\": \"a.md\"}", NULL);
+    check(option_error(r, "\"input-name\" names the input given"), "\"input-name\" without input");
+
     /* roots given: nothing outside them, however it is named */
     {
         char doc[8192];
@@ -473,6 +498,7 @@ int main(void)
     remove("pcl/in/doc.md");
     remove("pcl/in/part.tex");
     remove("pcl/in/bad.json");
+    remove("pcl/name.lua");
     remove("pcl/secret.txt");
     remove_dir("pcl/in");
     remove_dir("pcl");

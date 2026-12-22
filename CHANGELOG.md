@@ -5,11 +5,15 @@ The versions here are the C interface's (`LIBPANDOC_ABI_VERSION`,
 changes what something means. The package has a version of its own, and
 names the pandoc it embeds.
 
-## 1.18 (package 0.1.0, unreleased)
+## 1.19 (package 0.1.0, unreleased)
 
 The first release. The minor versions below were `main`'s before it, never
 released; the bindings check for them, so the number goes on.
 
+- `"input-name"`: the file that the input given to `pandoc_convert` stands
+  for, for Lua filters (`PANDOC_STATE.input_files`) and the include step.
+  Without it Lua filters find `-`, as when pandoc reads its standard input,
+  no longer the temporary file holding the input.
 - The library's file carries the interface's MAJOR: `libpandoc.so.1`,
   `libpandoc.1.dylib` (with `libpandoc.so`, `libpandoc.dylib` a link to it,
   for the compiler). A program linked with an earlier build looks for the
@@ -24,6 +28,7 @@ released; the bindings check for them, so the number goes on.
 
 ## Before the first release
 
+- **1.18**: pandoc 3.15.
 - **1.17**, the include step: an image alone in its paragraph with `include`
   becomes a div holding the paragraph and the file's blocks (it was left
   alone); an image naming media an included file's reader put in the media

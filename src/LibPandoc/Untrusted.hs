@@ -61,7 +61,7 @@ writeOptions =
   [ "to", "writer", "ascii", "citeproc", "citeproc-files", "cite-method", "dpi"
   , "email-obfuscation", "eol"
   , "fail-if-warnings", "figure-caption-position", "html-math-method"
-  , "html-q-tags", "identifier-prefix", "incremental", "list-tables"
+  , "html-q-tags", "identifier-prefix", "incremental", "input-name", "list-tables"
   , "listings", "markdown-headings", "metadata", "number-offset"
   , "number-sections", "reference-links", "reference-location"
   , "reference-section-title", "section-divs", "shift-heading-level-by"
