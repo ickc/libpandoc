@@ -181,6 +181,9 @@ int main(void)
     show(r);
     check(r && r->status == 0 && has(r->output, "1:pcl/in/none.md"), "\"input-name\": a Lua filter's PANDOC_STATE.input_files");
     pandoc_result_free(r);
+    r = convert("{\"to\": \"plain\", \"filters\": [\"pcl/name.lua\"]}", "x");
+    check(r && r->status == 0 && has(r->output, "1:-"), "... without it: -");
+    pandoc_result_free(r);
     r = convert("{\"to\": \"plain\", \"untrusted\": true, \"input-name\": \"pcl/in/none.md\", \"filters\": [\"panclude\"]}",
                 INC("x.txt"));
     check(r && r->status == 0 && !has(r->output, "INSIDE-X") && has(r->log, "in pcl/in/none.md: there are no roots"),

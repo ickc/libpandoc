@@ -373,16 +373,16 @@ withHooks cs given inName (hostRoots, named) filters n opts stdinFile engine =
       , Panclude.cfgFormat = inputFormat opts
       , Panclude.cfgReader = envReaderOptions env
       }
-    -- a Lua filter's PANDOC_STATE.input_files: the input's name in place of
-    -- the file holding it, while the filter runs. (A URL is then also what
+    -- a Lua filter's PANDOC_STATE.input_files: the input's name, or "-" as
+    -- for pandoc's standard input, in place of the file holding it, while the filter runs. (A URL is then also what
     -- the filter's own relative fetches start from, as for an input file
     -- that is one. Untrusted options have no Lua filters.)
     withInputName :: PandocMonad m => m a -> m a
-    withInputName run = case inName of
+    withInputName run = case stdinFile of
       Nothing -> run
-      Just name -> do
+      Just held -> do
         files <- getInputFiles
-        setInputFiles [if Just f == stdinFile then name else f | f <- files]
+        setInputFiles [if f == held then fromMaybe "-" inName else f | f <- files]
         run <* setInputFiles files
 
 -- | Run a JSON filter as pandoc's own Text.Pandoc.Filter.JSON does (the

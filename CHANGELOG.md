@@ -12,6 +12,8 @@ released; the bindings check for them, so the number goes on.
 
 - `"input-name"`: the file that the input given to `pandoc_convert` stands
   for, for Lua filters (`PANDOC_STATE.input_files`) and the include step.
+  Without it Lua filters find `-`, as when pandoc reads its standard input,
+  no longer the temporary file holding the input.
 - The library's file carries the interface's MAJOR: `libpandoc.so.1`,
   `libpandoc.1.dylib` (with `libpandoc.so`, `libpandoc.dylib` a link to it,
   for the compiler). A program linked with an earlier build looks for the

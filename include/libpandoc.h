@@ -348,8 +348,8 @@ LIBPANDOC_API int pandoc_abi_version(void);
  *
  * "input-name": "FILE" (libpandoc's): the file the input given stands for,
  * for a caller that has read or made it itself. Lua filters find it in
- * PANDOC_STATE.input_files (which otherwise names the temporary file holding
- * the input), and the include step takes it for the main document: relative
+ * PANDOC_STATE.input_files (otherwise "-", as for pandoc's standard
+ * input), and the include step takes it for the main document: relative
  * paths start at its directory, its default root is that directory, and
  * its messages name it. Nothing is read by that name, which need not exist,
  * so untrusted options may give it. Any value but a string that isn't empty is

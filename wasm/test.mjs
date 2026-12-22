@@ -605,6 +605,9 @@ test("panclude: inside its roots only, also past a link to a directory outside (
     assert.match(out, /^shared\/none\.md$/m);
     assert.deepEqual(JSON.parse(log).map((m) => m.message),
                      ['panclude: cannot include "../in.txt" in shared/none.md: outside the roots']);
+    [status, out, , message] = convert({ filters: ["name.lua"] }, "x");
+    assert.equal(status, 0, message);
+    assert.match(new TextDecoder().decode(out), /^-$/m); // as pandoc's standard input
     // from untrusted options: it opens no root
     [status, out, , message, log] = convert({ ...named, filters: ["panclude"], untrusted: true }, include);
     assert.equal(status, 0, message);
