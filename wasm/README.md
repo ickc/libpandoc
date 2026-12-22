@@ -117,7 +117,8 @@ PYODIDE=... PANIR_WHEEL=... node wasm/test-pyodide.mjs   # Python filters in Pyo
   wasm memory: `abi`, byte for
   byte what libpandoc-python's `_core` does (its Pyodide backend calls it),
   and on top `convert`, `convertWithFilters` (JS filters, or `raw` JSON
-  text ones), `query`, `read`, `readMany`. `convert`'s output is text,
+  text ones), `query`, `read`, `readMany`, `registerFormat` (a format of
+  your own, in JS: the README's "Formats of the caller's"). `convert`'s output is text,
   or bytes for the binary writers (docx, odt, epub, pptx, ...), as the
   other bindings' (`{ bytes: true }` or `false` to choose; text that isn't
   UTF-8 is a `TypeError` saying to pass `bytes`). A JS filter is called

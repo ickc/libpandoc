@@ -69,7 +69,7 @@ libpandoc makes such a call again, up to three times, unless it was
 given no input; a callback filter may then run twice.
 
 Versions: `LIBPANDOC_ABI_VERSION_MAJOR`/`_MINOR` (and
-`pandoc_abi_version()`) are this C interface's own, 1.19 now; the embedded
+`pandoc_abi_version()`) are this C interface's own, 1.20 now; the embedded
 pandoc's version and its AST's are `pandoc_query` "version" and
 "api-version". Packages of libpandoc have a version of their own, and name
 the pandoc they embed. The rule: a binding built for MAJOR.MINOR works with
@@ -348,6 +348,23 @@ const char *opts = "{\"to\": \"html\", \"filters\": [\"a.lua\", {\"type\": \"cal
 pandoc_result *r = pandoc_convert_filters(opts, strlen(opts), md, strlen(md), filters, 1);
 ```
 
+### Formats of the caller's
+
+`pandoc_register_format(name, fn, userdata)`, once in a process, makes
+`name` a format: `fn` is given a text and answers with its document (pandoc's
+JSON), or is given a document and answers with its text. It is then a format
+as any other in the options, the command's arguments, `pandoc_read_many` and
+the include step, so a parser of your own (or a faster one for a format pandoc
+has) runs inside pandoc's conversions, with its filters, templates and other
+formats. Its extensions (`name+ext-ext`) are `fn`'s to read or refuse.
+
+A name may be one of pandoc's, which it then replaces; `pandoc:commonmark` is
+always pandoc's own. Not reached: Lua's `pandoc.read` and `pandoc.write`,
+which look formats up inside pandoc. Writing a standalone document, `fn` writes
+its metadata too; with a template or something to include (`--template`,
+`--include-before-body`, ...) its text and metadata block are put in the
+template, by default pandoc's markdown one. The header has the details.
+
 ### The AST
 
 Documents cross the ABI as pandoc's JSON (`to: json`, `from: json`),
@@ -382,7 +399,7 @@ those and GHC's libffi into `lib/libpandoc/` (12 files, 32 MB, beside
 176 MB of `libpandoc.so`, stripped) with relative RPATHs. On macOS all of
 them are linked in, leaving GHC's libffi; the Windows DLL is standalone. A
 release's tarball is 36 to 40 MB. `lib/pkgconfig/libpandoc.pc`'s version
-is the ABI's (`pkg-config --atleast-version=1.19 libpandoc`).
+is the ABI's (`pkg-config --atleast-version=1.20 libpandoc`).
 
 CI builds and tests linux-64, linux-aarch64, osx-64, osx-arm64 and win-64,
 and linux-64-musl and linux-aarch64-musl (Alpine and the like: built in the

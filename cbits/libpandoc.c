@@ -436,6 +436,71 @@ int libpandoc_call_filter(const pandoc_filter *filters, size_t i,
     return filters[i].fn(filters[i].userdata, doc, doc_len, context, context_len, out);
 }
 
+/* Formats the caller registered: a list that only grows, so that a reader
+ * needs no lock (an entry is complete before it is in the list, and stays
+ * as it is). Needs no runtime: a program may register at its start. */
+struct format {
+    struct format *next;
+    pandoc_filter call;
+    size_t len;
+    char name[];
+};
+static _Atomic(struct format *) formats;
+
+static const struct format *find_format(const struct format *f, const char *name, size_t len)
+{
+    while (f != NULL && (f->len != len || memcmp(f->name, name, len) != 0))
+        f = f->next;
+    return f;
+}
+
+/* The function registered for a name, or NULL: what LibPandoc.Formats calls. */
+const pandoc_filter *libpandoc_format(const char *name, size_t len)
+{
+    const struct format *f = find_format(atomic_load(&formats), name, len);
+    return f == NULL ? NULL : &f->call;
+}
+
+/* Lower-case letters, digits, _ and :, and not pandoc's own prefix: what can
+ * stand before the extensions in a format, and isn't a file's name. */
+static int is_format_name(const char *name, size_t len)
+{
+    static const char own[] = "pandoc:";
+    if (len == 0 || strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789_:") != len)
+        return 0;
+    return strncmp(name, own, sizeof own - 1) != 0;
+}
+
+int pandoc_register_format(const char *name, pandoc_filter_fn fn, void *userdata)
+{
+    size_t len = name == NULL ? 0 : strlen(name);
+    struct format *f, *head;
+    if (!is_format_name(name, len))
+        return -1;
+#ifndef __wasm__ /* (there NULL is the host's import, as a filter's) */
+    if (fn == NULL)
+        return -1;
+#endif
+    f = malloc(sizeof *f + len);
+    if (f == NULL)
+        return -1;
+    f->call.fn = fn;
+    f->call.userdata = userdata;
+    f->len = len;
+    memcpy(f->name, name, len);
+    head = atomic_load(&formats);
+    do {
+        const struct format *old = find_format(head, name, len);
+        if (old != NULL) {
+            int same = old->call.fn == fn && old->call.userdata == userdata;
+            free(f);
+            return same ? 0 : -1;
+        }
+        f->next = head;
+    } while (!atomic_compare_exchange_weak(&formats, &head, f));
+    return 0;
+}
+
 /* Cancelling. The tokens live in LibPandoc.hs; these only enter it, like
  * pandoc_set_num_threads: not as a call (they don't grow pandoc's threads,
  * and may be made while a call runs, from any thread, from a callback),

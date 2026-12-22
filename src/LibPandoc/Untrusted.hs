@@ -101,7 +101,7 @@ untrusted call (Aeson.Object o) = trust o >>= \case
       | not (allowed k) = refuse (T.unpack k)
       | k `elem` ["from", "reader", "to", "writer"] = case v of
           Aeson.String f | formatName f
-                         , not (f == "pdf" && k `elem` ["to", "writer"]) -> Right ()
+                         , not (pdf f && k `elem` ["to", "writer"]) -> Right ()
           _ -> refuse (T.unpack k <> ": " <> show v)
       | otherwise = Right ()
       where k = K.toText key
@@ -139,10 +139,14 @@ trust o = case KM.lookup "untrusted" o of
 refuse :: String -> Either String a
 refuse what = Left ("not allowed for untrusted code: " <> what)
 
--- | A format's name with extensions (@commonmark_x+smart-raw_html@), not a
--- path to a Lua reader or writer.
+-- | PDF, which programs make: by that name, or as pandoc's own.
+pdf :: T.Text -> Bool
+pdf f = f `elem` ["pdf", "pandoc:pdf"]
+
+-- | A format's name with extensions (@commonmark_x+smart-raw_html@), perhaps
+-- after an engine's (@pandoc:gfm@), not a path to a Lua reader or writer.
 formatName :: T.Text -> Bool
 formatName f = not (T.null f) && all part (T.split (`elem` ['+', '-']) f)
   where
     part p = not (T.null p) && T.all word p
-    word c = isAsciiLower c || isAsciiUpper c || isDigit c || c == '_'
+    word c = isAsciiLower c || isAsciiUpper c || isDigit c || c `elem` ['_', ':']

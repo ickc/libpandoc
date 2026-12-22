@@ -112,7 +112,7 @@ extern "C" {
  * own version, and so does its document AST: pandoc_query "version" and
  * "api-version". */
 #define LIBPANDOC_ABI_VERSION_MAJOR 1
-#define LIBPANDOC_ABI_VERSION_MINOR 19
+#define LIBPANDOC_ABI_VERSION_MINOR 20
 #define LIBPANDOC_ABI_VERSION (LIBPANDOC_ABI_VERSION_MAJOR * 1000 + LIBPANDOC_ABI_VERSION_MINOR)
 
 /* libpandoc allocates it, and a later MINOR may add fields at its end: read
@@ -475,6 +475,41 @@ typedef struct pandoc_filter {
 /* Set the contents of out (copied). May be called more than once; the last
  * call wins. */
 LIBPANDOC_API void pandoc_buffer_set(pandoc_buffer *out, const char *data, size_t len);
+
+/* A format of the caller's (since 1.20): `name` is then one that pandoc
+ * reads and writes, wherever it takes a format (the options, the command's
+ * arguments, pandoc_read_many, the include step; not Lua's pandoc.read and
+ * pandoc.write), by calling fn. It is registered for the process, for good,
+ * and may be before anything else is called.
+ *
+ * name: lower-case letters, digits, _ and :, before any extensions, and not
+ * beginning with "pandoc:". A name of pandoc's own is then the caller's;
+ * "pandoc:NAME" is always pandoc's own.
+ *
+ * fn is called as a filter's (above), with a context that says what for:
+ *
+ *   {"call": "read", "format": ..., "reader-options": {...},
+ *    "sources": [{"name": ..., "line": ...}, ...]}
+ *     doc is the text, UTF-8 (its tabs expanded, unless "preserve-tabs"),
+ *     and the answer the document, as pandoc's JSON. sources: the files the
+ *     text is made of, each with the line it begins at ("-": standard
+ *     input; empty where the text is a fragment).
+ *   {"call": "write", "format": ..., "writer-options": {...},
+ *    "citeproc": true or false}
+ *     doc is the document, as pandoc's JSON, without metadata unless the
+ *     output is standalone, and the answer the text, UTF-8. citeproc:
+ *     whether the citations were rendered, so to be written as they are.
+ *
+ * "format" is the whole as it was written, with its extensions
+ * ("name+ext-ext"), which fn reads, or refuses: nonzero and a message fail
+ * the conversion with a PandocFormatError. fn should do nothing but answer:
+ * it is called for untrusted options and in pandoc's sandbox too, at any
+ * time and from several threads at once.
+ *
+ * Returns 0; -1 if the name isn't one, or is registered with another fn or
+ * userdata. (In libpandoc.wasm an fn that is NULL is the host's import
+ * libpandoc.filter, as a filter's.) */
+LIBPANDOC_API int pandoc_register_format(const char *name, pandoc_filter_fn fn, void *userdata);
 
 /* pandoc_convert, with filters the options refer to as
  * {"type": "callback", "index": i}, i < filters_len. */

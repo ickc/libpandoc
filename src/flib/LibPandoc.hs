@@ -64,7 +64,6 @@ import qualified Data.Aeson.Types as Aeson (parseEither)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
 import qualified Data.ByteString.Lazy as BL
-import qualified Data.ByteString.Unsafe as BU
 import Data.Char (toLower)
 import Data.List (intersperse, stripPrefix)
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, maybeToList)
@@ -105,6 +104,7 @@ import Text.Pandoc.Class (FileInfo (..), PandocIO, PandocMonad, addToFileTree,
 import Text.Pandoc.Options (ReaderOptions (..), def)
 import Text.Pandoc.Readers (Reader (..), getReader)
 import Text.Pandoc.Shared (tabFilter)
+import Text.Pandoc.Sources (sourcesToText, toSources)
 import Text.Pandoc.Definition (Pandoc, decodePandoc)
 import Text.Pandoc.Error (PandocError (..), handleError, renderError)
 import Text.Pandoc.Extensions (Extension (Ext_citations), disableExtension,
@@ -122,10 +122,12 @@ import Text.Pandoc.Lua (getEngine, runLua, runLuaNoEnv)
 import HsLua.CLI (EnvBehavior (..), Settings (..), runStandalone)
 #endif
 import Text.Pandoc.Process (pipeProcess)
-import Text.Pandoc.Scripting (ScriptingEngine (..))
+import Text.Pandoc.Scripting (CustomComponents, ScriptingEngine (..))
 import qualified Text.Pandoc.UTF8 as UTF8
 import Text.Pandoc.Version (pandocVersionText)
 
+import LibPandoc.Callback (callBack)
+import qualified LibPandoc.Formats as Formats
 import LibPandoc.Metadata (orderedMetadata)
 import qualified LibPandoc.Panclude as Panclude
 import LibPandoc.Query (query)
@@ -165,16 +167,6 @@ foreign export ccall "libpandoc_hs_cancel_token_free"
 -- makes inherits
 foreign import ccall unsafe "libpandoc_cancel_scope" getCancelScope :: IO (Ptr ())
 foreign import ccall unsafe "libpandoc_set_cancel_scope" setCancelScope :: Ptr () -> IO ()
-
--- cbits: the buffer a callback filter answers in, and the call itself. Safe,
--- so that the callback may call libpandoc again.
-foreign import ccall unsafe "libpandoc_buffer_new" bufferNew :: IO (Ptr ())
-foreign import ccall unsafe "libpandoc_buffer_free" bufferFree :: Ptr () -> IO ()
-foreign import ccall unsafe "libpandoc_buffer_data" bufferData :: Ptr () -> IO (Ptr CChar)
-foreign import ccall unsafe "libpandoc_buffer_len" bufferLen :: Ptr () -> IO CSize
-foreign import ccall safe "libpandoc_call_filter"
-  callFilter :: Ptr () -> CSize -> Ptr CChar -> CSize -> Ptr CChar -> CSize
-             -> Ptr () -> IO CInt
 
 hsConvert :: Ptr CChar -> CSize -> Ptr CChar -> CSize -> CInt -> IO (Ptr ())
 hsConvert optPtr optLen inPtr inLen hasIn =
@@ -306,7 +298,9 @@ citeprocSandboxed opts given doc = do
 withoutCitations :: Opt -> Opt
 withoutCitations opts = case writerFormat of
   Just (Format.FlavoredFormat name diff)
-    | extensionEnabled Ext_citations
+    -- (a registered format's writer is told of citeproc)
+    | isNothing (Formats.routed name)
+    , extensionEnabled Ext_citations
         (Format.extsSupported (Format.getExtensionsConfig name)) ->
         opts { optTo = Just $ renderFormat $ Format.FlavoredFormat name diff
                  { Format.extsToEnable = disableExtension Ext_citations (Format.extsToEnable diff)
@@ -321,7 +315,8 @@ withoutCitations opts = case writerFormat of
         | map toLower (takeExtension (fromMaybe "" (optOutputFile opts))) == ".pdf" -> Nothing
         | otherwise -> Format.formatFromFilePaths (maybeToList (optOutputFile opts))
 
--- | The engine, answering the reserved paths: callback filters by calling
+-- | The engine, answering the reserved paths: the formats the caller
+-- registered ("LibPandoc.Formats"), callback filters by calling
 -- them (calls they make inherit the cancel tokens @cs@), JSON filters by
 -- running them, citeproc in the sandbox (with the files @given@), the
 -- include step (with its @roots@: the host's for untrusted options, and
@@ -332,8 +327,21 @@ withHooks :: [MVar ()] -> [(FilePath, B.ByteString)] -> Maybe FilePath
           -> (Maybe [FilePath], [[FilePath]])
           -> Ptr () -> Int -> Opt -> Maybe FilePath -> ScriptingEngine -> ScriptingEngine
 withHooks cs given inName (hostRoots, named) filters n opts stdinFile engine =
-  engine { engineApplyFilter = apply }
+  engine { engineApplyFilter = \env args -> apply env (map told args)
+         , engineLoadCustom = load }
   where
+    load :: (PandocMonad m, MonadIO m) => FilePath -> m (CustomComponents m)
+    load path = maybe (engineLoadCustom engine path) (Formats.custom setup)
+                      (Formats.routed (T.pack path))
+    setup = Formats.Setup
+      { Formats.setupPlain = isNothing (optTemplate opts)
+          && null (optIncludeInHeader opts) && null (optIncludeBeforeBody opts)
+          && null (optIncludeAfterBody opts)
+      , Formats.setupCiteproc = CiteprocFilter `elem` optFilters opts
+      , Formats.setupSource = \f -> if Just f == stdinFile then fromMaybe "-" inName else f
+      }
+    -- the output format a filter is told: a registered one by its name
+    told arg = maybe arg (T.unpack . Formats.shortName) (Formats.routed (T.pack arg))
     apply :: (PandocMonad m, MonadIO m)
           => Environment -> [String] -> FilePath -> Pandoc -> m Pandoc
     apply env args path doc
@@ -371,6 +379,8 @@ withHooks cs given inName (hostRoots, named) filters n opts stdinFile engine =
             Panclude.document Nothing (Just [name])
           _ -> Panclude.document stdinFile (optInputFiles opts)
       , Panclude.cfgFormat = inputFormat opts
+      , Panclude.cfgRead = \format -> fmap (\f ropts text -> either (const Nothing) Just <$>
+          Formats.readText f format ropts [] text) <$> Formats.find format
       , Panclude.cfgReader = envReaderOptions env
       }
     -- a Lua filter's PANDOC_STATE.input_files: the input's name, or "-" as
@@ -445,32 +455,18 @@ runJSONFilter opts fenv args f doc = do
 -- filters aren't told, and the writer's options.
 runCallback :: Ptr () -> Int -> Opt -> Environment -> [String] -> Pandoc
             -> IO (Either T.Text Pandoc)
-runCallback filters k opts env args doc = bracket bufferNew bufferFree $ \buf -> do
-  let docJson = BL.toStrict (Aeson.encode doc)
-      context = BL.toStrict $ Aeson.encode $ Aeson.object
-        [ "format" .= listToMaybe args
-        , "input-format" .= inputFormat opts
-        , "output-format" .= outputFormat opts
-        , "reader-options" .= envReaderOptions env
-        , "writer-options" .= writerOptionsJSON (envWriterOptions env)
-        , "sandbox" .= optSandbox opts ]
-  -- the bytes themselves, not a copy with a NUL (the header promises
-  -- none): a strict ByteString's buffer is pinned, so the collector doesn't
-  -- move it while fn runs (a safe call, during which other threads may
-  -- collect, and fn may call libpandoc again), and it is kept alive until
-  -- the call returns; fn only reads it, and only during the call
-  status <- BU.unsafeUseAsCStringLen docJson $ \(dp, dl) ->
-    BU.unsafeUseAsCStringLen context $ \(cp, cl) ->
-      callFilter filters (fromIntegral k) dp (fromIntegral dl)
-                 cp (fromIntegral cl) buf
-  p <- bufferData buf
-  out <- if p == nullPtr then pure B.empty
-         else B.packCStringLen . (,) p . fromIntegral =<< bufferLen buf
-  pure $ if status /= 0
-    then Left $ TE.decodeUtf8With TE.lenientDecode out
-    else case decodePandoc (BL.fromStrict out) of
-      Left e -> Left $ "the filter returned an invalid document: " <> T.pack e
-      Right d -> Right d
+runCallback filters k opts env args doc = do
+  answer <- callBack filters k (BL.toStrict (Aeson.encode doc)) $ Aeson.object
+    [ "format" .= listToMaybe args
+    , "input-format" .= inputFormat opts
+    , "output-format" .= outputFormat opts
+    , "reader-options" .= envReaderOptions env
+    , "writer-options" .= writerOptionsJSON (envWriterOptions env)
+    , "sandbox" .= optSandbox opts ]
+  pure $ case decodePandoc . BL.fromStrict <$> answer of
+    Left e -> Left e
+    Right (Left e) -> Left $ "the filter returned an invalid document: " <> T.pack e
+    Right (Right d) -> Right d
 
 hsConvertArgs :: CInt -> Ptr CString -> Ptr CChar -> CSize -> CInt -> IO (Ptr ())
 hsConvertArgs argc argv inPtr inLen hasIn =
@@ -534,8 +530,12 @@ readMany cs deadline opts inputs = do
   when (length inputs > 1) hsExpandThreads
   setup <- untilDeadline $ whileNotCancelled cs $ runIO $ do
     prepare
-    flvrd <- Format.parseFlavoredFormat (fromMaybe "markdown" (optFrom opts))
-    (reader, exts) <- getReader flvrd
+    let format = fromMaybe "markdown" (optFrom opts)
+    -- a format the caller registered, which reads no file, else pandoc's
+    ours <- liftIO (Formats.find format)
+    flvrd <- maybe (Format.parseFlavoredFormat (Formats.pandocs format))
+                   (const (pure (Format.FlavoredFormat format mempty))) ours
+    (reader, exts) <- maybe (getReader flvrd) (\f -> pure (registered f format, mempty)) ours
     abbrevs <- readAbbreviations (optAbbreviations opts)
     setupLog <- getLog
     -- as Text.Pandoc.App.Input prepares a text input
@@ -543,7 +543,7 @@ readMany cs deadline opts inputs = do
                  || Format.formatName flvrd `elem` ["t2t", "man", "tsv"] = 0
                | otherwise = optTabStop opts
         prepared = tabFilter spaces . T.filter (/= '\r')
-    pure (setupLog, flvrd, reader, prepared, def
+    pure (setupLog, optSandbox opts && isNothing ours, flvrd, reader, prepared, def
       { readerColumns = optColumns opts
       , readerTabStop = optTabStop opts
       , readerIndentedCodeClasses = optIndentedCodeClasses opts
@@ -554,12 +554,12 @@ readMany cs deadline opts inputs = do
       , readerStripComments = optStripComments opts
       , readerTypstInputs = optTypstInputs opts
       })
-  (setupLog, flvrd, reader, prepared, ropts) <-
+  (setupLog, sandboxed, flvrd, reader, prepared, ropts) <-
     either throwIO pure =<< maybe (throwIO (TimeLimitExceeded seconds)) pure setup
   -- with "sandbox", as pandoc's --sandbox: a reader reads no file (LaTeX's
   -- \input, RST's include, ...), for texts that aren't trusted
   let readOne t
-        | optSandbox opts = sandbox [] $ do
+        | sandboxed = sandbox [] $ do
             (r, _) <- getReader flvrd
             readWith r ropts (prepared t)
         | otherwise = readWith reader ropts (prepared t)
@@ -610,6 +610,10 @@ readMany cs deadline opts inputs = do
       setVerbosity ERROR
       setUserDataDir (optDataDir opts)
       setResourcePath (optResourcePath opts)
+    registered :: Formats.Format -> T.Text -> Reader PandocIO
+    registered f format = TextReader $ \ro t ->
+      either (throwError . PandocFormatError format) pure
+        =<< liftIO (Formats.readText f format ro [] (sourcesToText (toSources t)))
     readWith :: PandocMonad m => Reader m -> ReaderOptions -> T.Text -> m Pandoc
     readWith (TextReader r) ro t = r ro t
     readWith (ByteStringReader r) ro t = r ro (BL.fromStrict (TE.encodeUtf8 t))
@@ -810,7 +814,7 @@ hsMain argc argv fPtr fLen filters nFilters = handleAll (const (pure 1)) $ do
               whileNotCancelled cs $
                 convertWithOpts (withHooks cs [] Nothing (Nothing, named) filters (fromIntegral nFilters)
                                            opts Nothing engine)
-                                (routeFilters opts)
+                  . routeFilters =<< Formats.route opts
     -- pandoc-cli's, for what pandoc_main does: no server, pandoc lua but
     -- in the wasm build
     features =
@@ -881,14 +885,14 @@ peekInput ptr len has
 -- | The input format pandoc reads with these options, as 'convertWithOpts'
 -- decides it: @from@, else from the input files' names, else markdown.
 inputFormat :: Opt -> T.Text
-inputFormat opts = fromMaybe deduced (optFrom opts)
+inputFormat opts = maybe deduced Formats.pandocs (optFrom opts)
   where
     deduced = maybe "markdown" renderFormat $ Format.formatFromFilePaths $
       fromMaybe ["-"] (optInputFiles opts)
 
 -- | The output format: @to@, else from the output file's name, else html.
 outputFormat :: Opt -> T.Text
-outputFormat opts = fromMaybe deduced (optTo opts)
+outputFormat opts = maybe deduced Formats.pandocs (optTo opts)
   where
     deduced = maybe "html" renderFormat $ Format.formatFromFilePaths $
       maybe [] pure (optOutputFile opts)
@@ -959,7 +963,7 @@ convert engineWith noUserData opts input = withTempDirectory $ \tmp -> do
             t -> t
         }
   engine <- engineWith opts' (stdinFile <$ input) <$> getEngine
-  done <- trySync (convertWithOpts engine (routeFilters opts'))
+  done <- trySync (convertWithOpts engine . routeFilters =<< Formats.route opts')
   -- the log, also of a conversion that failed after writing it (as
   -- --fail-if-warnings does, its warnings being the reason); but not the
   -- caller's own log file then, which may be an earlier conversion's

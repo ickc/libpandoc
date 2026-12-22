@@ -640,3 +640,85 @@ test("panclude in browser.mjs's in-memory /tmp: its roots as the module names th
                /hello \*from the part\*/);
   p.close();
 });
+
+test("a format of the caller's, wherever pandoc takes one (1.20)", async () => {
+  const p = await load(path);
+  // a toy: a paragraph a line; its writer tells what it was given
+  const calls = [];
+  const meta = (doc) => Object.keys(doc.meta).map((k) => `% ${k}\n`).join("");
+  const toy = (text, ctx) => {
+    calls.push(ctx);
+    if (ctx.format.includes("+refused")) throw new Error("no such extension: refused");
+    if (ctx.call === "read") return JSON.stringify({
+      "pandoc-api-version": p.query({ query: "api-version" }), meta: {},
+      blocks: text.split("\n").filter(Boolean).map((l) => ({ t: "Para", c: [{ t: "Str", c: l }] })) });
+    const doc = JSON.parse(text);
+    return meta(doc) + doc.blocks.map((b) => `${b.t}: ${b.c?.[0]?.c ?? ""}\n`).join("");
+  };
+  p.registerFormat("toy", toy);
+  p.registerFormat("mine:commonmark", toy);
+  for (const bad of ["", "Toy", "to-y", "toy.lua", "pandoc:toy", "toy"])
+    assert.throws(() => p.registerFormat(bad, toy), /no name for a format, or is registered already/);
+
+  // reading: the text, the format as written, the file it came from
+  assert.equal(p.convert({ from: "toy+x-y", to: "html" }, "a *b*\nc\n"), "<p>a *b*</p>\n<p>c</p>\n");
+  assert.equal(calls.at(-1).format, "toy+x-y");
+  assert.deepEqual(calls.at(-1).sources, [{ name: "-", line: 1 }]);
+  p.convert({ from: "toy", to: "html", "input-name": "/site/a.toy" }, "a");
+  assert.deepEqual(calls.at(-1).sources, [{ name: "/site/a.toy", line: 1 }]);
+  writeFileSync(join(p.tmp, "1.toy"), "a\nb\n");
+  writeFileSync(join(p.tmp, "2.toy"), "c\n");
+  p.convert({ from: "toy", to: "html", "input-files": ["/tmp/1.toy", "/tmp/2.toy"] });
+  const [first, second] = calls.at(-1).sources;
+  assert.deepEqual([first.name, first.line, second.name], ["/tmp/1.toy", 1, "/tmp/2.toy"]);
+  assert.ok(second.line > 2);
+
+  // beside pandoc's own of the name, with and without the prefix
+  assert.equal(p.convert({ from: "mine:commonmark", to: "html" }, "*a*"), "<p>*a*</p>\n");
+  assert.equal(p.convert({ from: "commonmark", to: "pandoc:html" }, "*a*"), "<p><em>a</em></p>\n");
+  assert.equal(p.convert({ from: "pandoc:commonmark", to: "html" }, "*a*"), "<p><em>a</em></p>\n");
+
+  assert.ok(p.convert({ from: "toy", to: "pandoc:docx" }, "a") instanceof Uint8Array);
+
+  // writing: a fragment without metadata, a document with it
+  const doc = "---\ntitle: T\n---\n\na";
+  assert.equal(p.convert({ from: "markdown", to: "toy" }, doc), "Para: a\n");
+  assert.equal(p.convert({ from: "markdown", to: "toy", standalone: true }, doc), "% title\nPara: a\n");
+  assert.equal(calls.at(-1).call, "write");
+  writeFileSync(join(p.tmp, "before.txt"), "BEFORE\n");
+  const around = p.convert({ from: "markdown", to: "toy", standalone: true,
+                             "include-before-body": ["/tmp/before.txt"] }, doc);
+  assert.match(around, /^% title\n+BEFORE\n+Para: a\n$/);
+  assert.equal(p.convert({ from: "markdown", to: "toy", citeproc: true, sandbox: true }, "a"), "Para: a\n");
+  assert.equal(calls.at(-1).citeproc, true);
+
+  // filters are told its name, and read their fragments with it
+  let told;
+  p.convertWithFilters({ from: "toy", to: "mine:commonmark" }, "a", [(d, ctx) => {
+    told = ctx;
+    assert.equal(p.read("*x*", ctx).blocks[0].c[0].c, "*x*");
+    return d;
+  }]);
+  assert.deepEqual([told.format, told["input-format"], told["output-format"]],
+                   ["commonmark", "toy", "mine:commonmark"]);
+  writeFileSync(join(p.tmp, "f.lua"), "function Para() return pandoc.Para{pandoc.Str(FORMAT)} end");
+  assert.equal(p.convert({ from: "toy", to: "toy", filters: ["/tmp/f.lua"] }, "a"), "Para: toy\n");
+
+  // many texts, an included file, the command, untrusted options
+  assert.deepEqual(p.readMany(["*a*", "b"], { from: "toy" }).map((d) => d.blocks[0].c[0].c), ["*a*", "b"]);
+  writeFileSync(join(p.tmp, "part.toy"), "*in the part*\n");
+  assert.match(p.convert({ to: "plain", filters: [{ type: "panclude", roots: ["/tmp"] }] },
+                         '::: {include="/tmp/part.toy" format="toy"}\n:::\n'), /\*in the part\*/);
+  assert.equal(p.abi.convertArgs(["-f", "toy", "-t", "html"], "*a*")[1].length, "<p>*a*</p>\n".length);
+  assert.equal(p.convert({ from: "toy", to: "html", untrusted: true }, "a"), "<p>a</p>\n");
+  assert.equal(p.convert({ from: "mine:commonmark", to: "pandoc:html", untrusted: true }, "a"), "<p>a</p>\n");
+  for (const to of ["pdf", "pandoc:pdf", "libpandoc:format/toy.lua", "pandoc:x.lua"])
+    assert.throws(() => p.convert({ from: "toy", to, untrusted: true }, "a"), /not allowed for untrusted code: to/);
+
+  // what it refuses, in its words
+  for (const options of [{ from: "toy+refused" }, { to: "toy+refused" }])
+    assert.throws(() => p.convert(options, "a"),
+                  (e) => e.kind === "PandocFormatError" && /toy\+refused.*no such extension: refused/s.test(e.message));
+  assert.throws(() => p.read("a", "toy+refused"), /no such extension: refused/);
+  p.close();
+});
