@@ -649,12 +649,17 @@ int main(void)
         int before = open_fds(), all = 1;
         for (int i = 0; i < 50; i++) {
             r = cancel_slow(MD, 5 + i % 7 * 5, &secs);
-            all = all && cancelled(r);
+            if (!cancelled(r)) {
+                all = 0;
+                show(r, secs);
+                printf("      cancel %d, status %d, log %s\n", i, r->status, r->log);
+            }
             pandoc_result_free(r);
         }
         int after = open_fds();
         printf("      %d descriptors before, %d after\n", before, after);
-        check(all && after == before, "fifty cancels: no descriptor left open");
+        check(all, "fifty cancels: each cancelled");
+        check(after == before, "fifty cancels: no descriptor left open");
         int left = entries("cancel-tmp");
         check(left == 0, "fifty cancels: no temporary file left");
         if (left != 0) printf("      %d entries in cancel-tmp\n", left);
