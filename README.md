@@ -426,7 +426,9 @@ workflow (`--signer-workflow ickc/libpandoc/.github/workflows/ci.yml`
 narrows it to that workflow). `continuous` is replaced on every push to
 `main`, asset by asset: a download made meanwhile may not match
 `SHA256SUMS` (it is uploaded last), and should be tried again. A binding
-that needs a fixed library pins a tagged release by its SHA-256 instead.
+that needs a fixed library pins a tagged release by its SHA-256 instead:
+pushing the tag `vX.Y.Z`, the version in `libpandoc.cabal`, makes one from
+the same workflow, and it is never replaced.
 
 ## License
 
