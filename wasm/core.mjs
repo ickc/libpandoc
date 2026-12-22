@@ -158,6 +158,10 @@ export async function start(module, wasi) {
   // the filters of the conversions running now: a function taking and
   // returning bytes (the document, and the context, as pandoc's JSON)
   const filters = [];
+  // the formats registered (registerFormat), which stay: numbered from
+  // FORMATS on, as pandoc_register_format's userdata
+  const formats = [];
+  const FORMATS = 0x40000000;
   let ex; // the instance's exports
   let stopped = null; // why the instance stopped (below)
   const imports = {
@@ -173,7 +177,7 @@ export async function start(module, wasi) {
       filter(k, doc, docLen, ctx, ctxLen, out) {
         let status = 0, answer;
         try {
-          answer = filters[k](copy(doc, docLen), copy(ctx, ctxLen));
+          answer = (k >= FORMATS ? formats[k - FORMATS] : filters[k])(copy(doc, docLen), copy(ctx, ctxLen));
           if (typeof answer?.then === "function")
             throw new Error("the filter returned a Promise: filters run synchronously");
           answer = toBytes(answer, "the filter's answer");
@@ -318,6 +322,15 @@ export async function start(module, wasi) {
         withArgv(args, (argc, argv) =>
           withAlloc([input], ([ip, iN]) =>
             take(ex.pandoc_convert_args_filters(argc, argv, ip, iN, arr, n))))),
+    registerFormat: (name, fn) => {
+      if (!ex.pandoc_register_format) throw new InputError("libpandoc.wasm before 1.20 has no pandoc_register_format");
+      const k = FORMATS + formats.length;
+      return withAlloc([cBytes(name, "the format's name")], ([p]) => {
+        const status = ex.pandoc_register_format(p, 0, k);
+        if (status === 0) formats.push(fn);
+        return status;
+      });
+    },
     readMany: (request) => withAlloc([request], ([p, n]) => take(ex.pandoc_read_many(p, n))),
     // pandoc_main (libpandoc.wasm 1.11): the pandoc command, argv[0] its
     // name, on the host's WASI standard input, output and error; its exit
@@ -442,6 +455,15 @@ export async function start(module, wasi) {
      *  for docx and the like). */
     convert(options, input = null, { bytes } = {}) {
       return output(ok(abi.convert(JSON.stringify(options), input)).output, options, bytes);
+    },
+    /** A format of your own (libpandoc 1.20), read and written by `fn`
+     *  wherever pandoc takes a format: `fn(text, context)`, strings, as
+     *  libpandoc.h's pandoc_register_format says. To read
+     *  (`context.call === "read"`), the text in and pandoc's JSON out; to
+     *  write, the JSON in and the text out. For this instance, for good. */
+    registerFormat(name, fn) {
+      if (abi.registerFormat(name, (doc, ctx) => fn(str(doc), JSON.parse(str(ctx)))) !== 0)
+        throw new InputError(`registerFormat: ${JSON.stringify(name)} is no name for a format, or is registered already`);
     },
     /** Convert, with JS functions as filters: each takes the document as
      *  pandoc's JSON, the context, and this instance (to read fragments as

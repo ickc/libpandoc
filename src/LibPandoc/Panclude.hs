@@ -93,6 +93,9 @@ data Config = Config
     -- ^ the main reader, with its extensions (@commonmark_x-smart@)
   , cfgReader   :: ReaderOptions
     -- ^ the main reader's options
+  , cfgRead     :: T.Text -> IO (Maybe (ReaderOptions -> T.Text -> IO (Maybe Pandoc)))
+    -- ^ the reader of a format that isn't pandoc's own (one the caller
+    -- registered), by its name: it reads the text alone, no file
   }
 
 -- | The main document: where relative paths start.
@@ -201,6 +204,7 @@ data Env = Env
   { envRoots  :: [FilePath]     -- ^ absolute, links resolved
   , envFormat :: T.Text
   , envReader :: ReaderOptions
+  , envRead   :: T.Text -> IO (Maybe (ReaderOptions -> T.Text -> IO (Maybe Pandoc)))
   , envFiles  :: IORef Files
   }
 
@@ -241,7 +245,7 @@ panclude cfg doc = do
     Just rs -> mapM root rs
   -- (this call's own: what it reads is kept until it returns, no longer)
   files <- liftIO (newIORef Map.empty)
-  let env = Env roots (cfgFormat cfg) (cfgReader cfg) files
+  let env = Env roots (cfgFormat cfg) (cfgReader cfg) (cfgRead cfg) files
   if hasIncludes doc then expand env ctx doc else pure doc
 
 -- | A root given: absolute, links resolved; one that isn't a directory is
@@ -635,7 +639,11 @@ fileDocument env file fmt text = do
   case Map.lookup fmt (entryDocuments entry) of
     Just parsed -> pure parsed
     Nothing -> do
-      parsed <- readDocument (envReader env) fmt text
+      own <- liftIO (envRead env fmt)
+      parsed <- case own of
+        Just reader -> liftIO $ fmap (\(Pandoc _ blocks) -> Parsed blocks mempty) <$>
+          reader (envReader env) { readerStandalone = False } text
+        Nothing -> readDocument (envReader env) (fromMaybe fmt (T.stripPrefix "pandoc:" fmt)) text
       liftIO $ modifyIORef' (envFiles env) $ flip Map.adjust (real file) $ \e ->
         e { entryDocuments = Map.insert fmt parsed (entryDocuments e) }
       pure parsed
