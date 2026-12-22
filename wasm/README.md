@@ -112,7 +112,9 @@ PYODIDE=... PANIR_WHEEL=... node wasm/test-pyodide.mjs   # Python filters in Pyo
   Loading takes 0.2 s in Chromium and Firefox, and 1.4 s (WebKit 26.6) to
   7.7 s (WebKit 18.2) in WebKit. 800 paragraphs of markdown to HTML: 0.3–0.6
   s, against 0.09 s for native pandoc.
-- **Hosts:** `wasm/core.mjs` is the ABI over wasm memory: `abi`, byte for
+- **Hosts** (not published yet, and may change until they are: use them
+  from a checkout, pinned to a commit): `wasm/core.mjs` is the ABI over
+  wasm memory: `abi`, byte for
   byte what libpandoc-python's `_core` does (its Pyodide backend calls it),
   and on top `convert`, `convertWithFilters` (JS filters, or `raw` JSON
   text ones), `query`, `read`, `readMany`. `convert`'s output is text,
