@@ -15,8 +15,8 @@ own references, in its metadata, and files given as their contents
 (@citeproc-files@), work. And the include step ("LibPandoc.Panclude"):
 @"filters"@ may name it, @"panclude"@, and @"citeproc"@, nothing else; it
 reads only inside the roots the host gives, none unless it gives some. The
-one list every host shares (pandocrs, libpandoc.wasm's JavaScript,
-LibPandoc.jl), rather than a copy in each.
+one list every host shares (libpandoc-rs, libpandoc.wasm's JavaScript),
+rather than a copy in each.
 
 The host sets @"untrusted"@ itself, over whatever the code wrote, so its
 value is the host's: @true@, or an object of what the host adds to the

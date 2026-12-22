@@ -16,10 +16,9 @@ else
 pandoc_result_free(r);
 ```
 
-Bindings: [libpandoc-python](https://github.com/ickc/libpandoc-python)
-(with pandocpy), [libpandoc-rs](https://github.com/ickc/libpandoc-rs)
-(with pandocrs), [LibPandoc.jl](https://github.com/ickc/LibPandoc.jl), and
-JavaScript on libpandoc.wasm ([`wasm/`](wasm/README.md)).
+Bindings: [libpandoc-rs](https://github.com/ickc/libpandoc-rs)
+(with pandocrs), [libpandoc-python](https://github.com/ickc/libpandoc-python)
+on it (with pandocpy), and JavaScript on libpandoc.wasm ([`wasm/`](wasm/README.md)).
 
 ## The ABI
 
@@ -298,8 +297,7 @@ on its thread are cancelled with its conversion. The limits are
 `"timeout"`'s: not a callback (it runs to its end, then the call fails),
 not Lua, not a loop of pandoc's that doesn't allocate. These functions
 are not async-signal-safe: a signal handler wakes a normal thread that
-cancels (Python's handlers and Julia's InterruptException run on one
-already; Rust's `ctrlc` runs its handler on a thread of its own).
+cancels (Python's handlers run on one already; Rust's `ctrlc` runs its handler on a thread of its own).
 libpandoc.wasm doesn't export them (one thread: a host stops the instance
 from outside). The header has the rest.
 

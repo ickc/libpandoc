@@ -195,7 +195,7 @@ LIBPANDOC_API int pandoc_set_num_threads(int n);
  * and its mask restored when the call returns; a callback filter runs with it
  * blocked too) and the runtime's own threads. The host's disposition of
  * SIGPIPE is left as it is. Programs pandoc starts inherit it blocked, as from
- * a host that ignores it (Python, Rust, Julia) they inherit it ignored. */
+ * a host that ignores it (Python, Rust) they inherit it ignored. */
 LIBPANDOC_API int pandoc_init(void);
 
 /* Stop the Haskell runtime. Optional, and seldom worth it (the process's
@@ -694,9 +694,9 @@ LIBPANDOC_API pandoc_result *pandoc_query(const char *query, size_t query_len);
  * allocate (below), not until the loop ends. They are NOT async-signal-
  * safe: don't call them from a signal handler (the runtime takes locks and
  * allocates). From a signal, cancel on a normal thread: Python's handlers
- * (which run on its main thread), Julia's InterruptException, Rust's ctrlc
- * crate (whose handler runs on a thread of its own), or a thread of the
- * host's waiting on a pipe the handler writes to.
+ * (which run on its main thread), Rust's ctrlc crate (whose handler runs on
+ * a thread of its own), or a thread of the host's waiting on a pipe the
+ * handler writes to.
  *
  * Limits, those of "timeout" (pandoc_convert): a cancel stops pandoc's own
  * code where it allocates, which its readers, writers, templates and
