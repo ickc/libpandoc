@@ -42,15 +42,16 @@
  *     code, not code in a foreign call (callbacks, Lua).
  *
  * Versions: a program or binding built against this header's MAJOR.MINOR
- * works with a library whose pandoc_abi_version() has the same MAJOR and a
+ * works with a library whose pandoc_abi_version() has the same MAJOR (which
+ * is in the library's file name on Linux and macOS, libpandoc.so.1) and a
  * MINOR at least as large, and should check it when it loads the library
  * (or libpandoc.wasm, which exports pandoc_abi_version too), against the
  * MINOR whose functions and meanings it relies on. MINOR also marks changes
- * of meaning (the list at LIBPANDOC_ABI_VERSION).
+ * of meaning (CHANGELOG.md).
  *
  * Untrusted input, and three meanings of "sandbox":
  *   - "untrusted": true (libpandoc's option; or an object of what the host
- *     adds, from 1.14) is about options: from code the host doesn't trust
+ *     adds) is about options: from code the host doesn't trust
  *     (a wasm filter calling pandoc), only those that read, write, fetch
  *     and run nothing are accepted (details at pandoc_convert). It doesn't
  *     bound a document's time or memory: for
@@ -106,56 +107,17 @@ extern "C" {
 #endif
 
 /* The version of this C interface, libpandoc's own. MAJOR changes only when
- * something below changes incompatibly; MINOR when something is added
- * (1.1: callback filters; 1.2: pandoc_read_many; 1.3: pandoc_main;
- * 1.4: pandoc_set_num_threads; 1.5: pandoc lua in pandoc_main; 1.6:
- * pandoc_read_many's "sandbox"; 1.7: "untrusted"; 1.8: "sandbox" covers
- * citeproc, "untrusted" allows it, and pandoc_set_num_threads may be
- * called from several threads at once and is clamped to the processors;
- * 1.9: changes of meaning, not only additions: pandoc_set_num_threads
- * changes nothing once pandoc's threads have grown, and returns the number
- * in effect; input given with input-files that don't name it is an error;
- * pandoc_main decodes its arguments as the command does and returns on a
- * broken standard output; an "Exception"'s message has no backtrace; a
- * filter whose fn is NULL is an error; pandoc_read_many returns its
- * messages in the log instead of printing them; 1.10: "timeout" and the
- * error kind "Timeout"; "untrusted" reads nothing of the user data
- * directory; filters are told the writer's options: "writer-options",
- * PANDOC_WRITER_OPTIONS; a call failing with "<<loop>>" is made again;
- * 1.11: a conversion's temporary files are removed in libpandoc.wasm too,
- * and a conversion whose temporary directory can't be removed fails;
- * libpandoc.wasm exports pandoc_main; pandoc_main --help names argv[0];
- * 1.12: SIGPIPE is blocked in the threads that run pandoc (pandoc_init);
- * a NUL in an error's message is U+FFFD;
- * 1.13: filters are told whether pandoc's sandbox is on: a callback's
- * "sandbox", PANDOC_SANDBOX, and parse-args's "sandbox";
- * pandoc_cancel_token_new, pandoc_cancel, pandoc_cancel_token_free,
- * "cancel-token" and the error kind "Cancelled"; descriptor 0 is /dev/null
- * after pandoc closed standard input; 1.14: "untrusted" may be an object,
- * {"cancel-token": N} giving the host's token, and any value of it but
- * true, false or an object is an error in pandoc_query too (before, a query
- * took it for trusted); "citeproc-files"; 1.15: the include step, "panclude"
- * among the filters ({"type": "panclude", "roots": [...]}; -F panclude on a
- * command line), and "untrusted": {"panclude-roots": [...]}; untrusted
- * options may have "filters" naming "panclude" and "citeproc"; 1.16: a
- * change of meaning: the include step appends the file's content to the
- * element's own (a code block's text, a div's blocks) instead of
- * replacing it; 1.17: changes of meaning in the include step: an image
- * alone in its paragraph with include becomes a div holding the paragraph
- * and the file's blocks (it was left alone), an image naming media an
- * included file's reader put in the media bag keeps that name (it got the
- * include's directory in front), and a file is read once in a conversion;
- * 1.18: changes of meaning, with pandoc 3.15: the options' "metadata" keeps
- * the order of its fields (as a defaults file's), and so does a document
- * a JSON or callback filter returns; pandoc's own were kept by pandoc).
- * The pandoc inside has
- * its own version, and so does its document AST: pandoc_query "version"
- * and "api-version". */
+ * something below changes incompatibly; MINOR when something is added or
+ * changes its meaning (CHANGELOG.md lists each). The pandoc inside has its
+ * own version, and so does its document AST: pandoc_query "version" and
+ * "api-version". */
 #define LIBPANDOC_ABI_VERSION_MAJOR 1
 #define LIBPANDOC_ABI_VERSION_MINOR 18
 #define LIBPANDOC_ABI_VERSION (LIBPANDOC_ABI_VERSION_MAJOR * 1000 + LIBPANDOC_ABI_VERSION_MINOR)
 
-/* Its layout is part of the ABI: hosts of libpandoc.wasm read it from the
+/* libpandoc allocates it, and a later MINOR may add fields at its end: read
+ * the fields, and don't make or copy one by its size. The layout of these is
+ * part of the ABI: hosts of libpandoc.wasm read it from the
  * module's memory (six 4-byte fields on wasm32: wasm/core.mjs,
  * libpandoc-rs's sandbox). */
 typedef struct pandoc_result {
@@ -168,13 +130,11 @@ typedef struct pandoc_result {
     size_t output_len;
     /* On failure, NUL-terminated: the pandoc error constructor (e.g.
      * "PandocParseError", "PandocUnknownReaderError"), "Timeout" for a call
-     * stopped by its time limit (libpandoc's, from 1.10: "timeout" at
-     * pandoc_convert), "Cancelled" for one stopped by pandoc_cancel (from
-     * 1.13), or "Exception" for anything else, and the message
-     * pandoc would print (for an "Exception", its message only, without
-     * the backtrace GHC 9.10 adds to it: from 1.9). A NUL byte in either
-     * (a file name's) is U+FFFD (from 1.12; before, the text ended there).
-     * NULL on success. */
+     * stopped by its time limit (libpandoc's: "timeout" at pandoc_convert),
+     * "Cancelled" for one stopped by pandoc_cancel, or "Exception" for
+     * anything else, and the message pandoc would print (for an "Exception",
+     * its message only, without the backtrace GHC 9.10 adds to it). A NUL byte
+     * in either (a file name's) is U+FFFD. NULL on success. */
     char *error_kind;
     char *error_message;
     /* NUL-terminated JSON array of pandoc's log messages (warnings and
@@ -196,14 +156,11 @@ typedef struct pandoc_result {
  * The number is the last pandoc_set_num_threads made before the growth,
  * else LIBPANDOC_NUM_THREADS (as OMP_NUM_THREADS), else one per logical
  * core the process may use (its CPU affinity); and always at least 1 and
- * at most one per logical core the process may use (from 1.8: more help
- * nobody, and changed while conversions ran they crashed GHC's garbage
- * collector).
+ * at most one per logical core the process may use (more help nobody).
  *
  * pandoc_set_num_threads(n), before the growth, sets the number and
  * returns it (n, clamped as above). After the growth it changes nothing and
- * returns the number in effect (from 1.9; before, it changed the number at
- * any time, which, while conversions ran, now and then hung GHC's runtime).
+ * returns the number in effect.
  * So a result other than n means that n was out of range or that pandoc
  * had already grown: a program choosing the number sets it before it first
  * calls pandoc from two threads at once, or with several inputs to
@@ -214,7 +171,7 @@ typedef struct pandoc_result {
  * returns 0.
  *
  * A call that fails with the error "Exception", "<<loop>>" is made again,
- * up to three times (from 1.10). GHC 9.10's runtime, which libpandoc's
+ * up to three times. GHC 9.10's runtime, which libpandoc's
  * pandoc is built with, now and then loses the wakeup of threads waiting
  * for a value that another thread evaluates for the first time, and they
  * fail so although nothing loops (GHC #26324: about 1 in 3,000 processes
@@ -230,17 +187,15 @@ LIBPANDOC_API int pandoc_set_num_threads(int n);
  * without installing signal handlers, so the host keeps SIGINT etc. It
  * cannot be restarted after pandoc_shutdown. Returns 0 on success.
  *
- * SIGPIPE (from 1.12; not on Windows nor in libpandoc.wasm): the threads
+ * SIGPIPE (not on Windows nor in libpandoc.wasm): the threads
  * that run pandoc have it blocked, so that a program pandoc writes to and
  * that exits without reading it all (a JSON filter, a PDF engine, Lua's
- * pandoc.pipe) is an error and doesn't end the host (as it ended a host
- * leaving SIGPIPE at its default, before). These are a host's thread while
- * it is inside a call (a SIGPIPE raised on it meanwhile is discarded, and
- * its mask restored when the call returns; a callback filter runs with it
+ * pandoc.pipe) is an error and doesn't end the host. These are a host's thread
+ * while it is inside a call (a SIGPIPE raised on it meanwhile is discarded,
+ * and its mask restored when the call returns; a callback filter runs with it
  * blocked too) and the runtime's own threads. The host's disposition of
- * SIGPIPE is left as it is. Programs pandoc starts inherit it blocked, as
- * from a host that ignores it (Python, Rust, Julia) they inherit it
- * ignored. */
+ * SIGPIPE is left as it is. Programs pandoc starts inherit it blocked, as from
+ * a host that ignores it (Python, Rust, Julia) they inherit it ignored. */
 LIBPANDOC_API int pandoc_init(void);
 
 /* Stop the Haskell runtime. Optional, and seldom worth it (the process's
@@ -264,14 +219,12 @@ LIBPANDOC_API int pandoc_abi_version(void);
  * input:   bytes to use as standard input, or NULL to use the options'
  *          input-files (or, with neither, the process's real stdin, as the
  *          pandoc CLI would). Given with input-files, they must name it as
- *          "-" (as on pandoc's command line), else it's a PandocOptionError
- *          (from 1.9; before, the input was ignored). The same for
- *          pandoc_convert_args's file arguments.
- *          Input is written to a file (pandoc reads files) in a directory
- *          of the call's own in TMPDIR, with the output and the log,
- *          removed when the call ends, however it ends; one that can't be
- *          removed fails the call, naming it (from 1.11; libpandoc.wasm
- *          left every call's behind before).
+ *          "-" (as on pandoc's command line), else it's a PandocOptionError.
+ *          The same for pandoc_convert_args's file arguments. Input is written
+ *          to a file (pandoc reads files) in a directory of the call's own in
+ *          TMPDIR, with the output and the log, removed when the call ends,
+ *          however it ends; one that can't be removed fails the call, naming
+ *          it.
  *
  * Output goes to result->output unless the options set output-file. Captured
  * output has LF line endings unless the options set "eol"; files get
@@ -284,33 +237,31 @@ LIBPANDOC_API int pandoc_abi_version(void);
  * and those that only shape the output, such as "to", "standalone",
  * "toc", "html-math-method", "variables"), formats are names (not Lua
  * readers or writers, and not "pdf"), input must be given, and "sandbox"
- * is on. "citeproc" is allowed (from 1.8), sandboxed as below, but not
+ * is on. "citeproc" is allowed, sandboxed as below, but not
  * the options naming its files ("bibliography", "csl",
  * "citation-abbreviations"): references in the document's metadata work.
  * "filters" may name "panclude" and "citeproc", by those names, and no
- * other filter (from 1.15): the include step (below) then reads only
+ * other filter: the include step (below) then reads only
  * inside the roots the host gives, none unless it gives some.
  * Anything else fails with a PandocOptionError naming it. pandoc reads
- * nothing of the user data directory then (from 1.10; before, its
- * templates and the like): templates and their partials, reference
- * documents, abbreviations, translations and CSL styles are pandoc's own.
- * PANDOC_DATA_DIRS (pandoc's system data directories) is honoured, by
- * design: it is the host process's own configuration, set by whoever runs
- * the host, which untrusted options can't choose. From its directories
- * pandoc reads the template, its partials, dzslides' template and the
- * abbreviations (before its sandbox), but not reference documents,
- * translations or citeproc's styles (in its sandbox, which leaves them
- * out). A host that wants none of it doesn't set PANDOC_DATA_DIRS. A host sets
- * "untrusted": true on whatever such code passes (replacing its own
- * "untrusted"), and the list lives here, the same for every host.
- * citeproc's files can be given as their contents ("citeproc-files",
- * below), which reads nothing.
+ * nothing of the user data directory then: templates and their partials,
+ * reference documents, abbreviations, translations and CSL styles are pandoc's
+ * own. PANDOC_DATA_DIRS (pandoc's system data directories) is honoured, by
+ * design: it is the host process's own configuration, set by whoever runs the
+ * host, which untrusted options can't choose. From its directories pandoc
+ * reads the template, its partials, dzslides' template and the abbreviations
+ * (before its sandbox), but not reference documents, translations or
+ * citeproc's styles (in its sandbox, which leaves them out). A host that wants
+ * none of it doesn't set PANDOC_DATA_DIRS. A host sets "untrusted": true on
+ * whatever such code passes (replacing its own "untrusted"), and the list
+ * lives here, the same for every host. citeproc's files can be given as their
+ * contents ("citeproc-files", below), which reads nothing.
  *
- * "untrusted" may also be an object (from 1.14): untrusted, as true, plus
+ * "untrusted" may also be an object: untrusted, as true, plus
  * what the host itself adds to the code's options, which the code's own
  * keys can't say: {"cancel-token": N}, the host's cancel token (as the
  * option "cancel-token", below; "untrusted": {} is the same as true), and
- * {"panclude-roots": ["DIR", ...]} (from 1.15), the include step's roots
+ * {"panclude-roots": ["DIR", ...]}, the include step's roots
  * (below), a list of directories as "roots" there. The
  * host writes the whole value, as it writes true, so libpandoc trusts what
  * is in it; a top-level "cancel-token" or "panclude-roots" stays refused
@@ -324,7 +275,7 @@ LIBPANDOC_API int pandoc_abi_version(void);
  * gives documents from someone it doesn't trust their own memory (below).
  *
  * "timeout": seconds (a number, fractions allowed; 0 or absent: none;
- * libpandoc's, not pandoc's, from 1.10). A conversion still running after
+ * libpandoc's, not pandoc's). A conversion still running after
  * that long is stopped and fails with the error kind "Timeout" and an
  * empty log; its temporary files are removed, and the process goes on:
  * the next call works. It stops pandoc's own code: readers, writers,
@@ -353,7 +304,7 @@ LIBPANDOC_API int pandoc_abi_version(void);
  * together with a "timeout".
  *
  * "sandbox": true is pandoc's --sandbox (readers and writers read only the
- * files the options name, and fetch nothing), and more (from 1.8):
+ * files the options name, and fetch nothing), and more:
  * citeproc runs in the sandbox too, which pandoc doesn't do. It reads only
  * the "bibliography", "csl" and "citation-abbreviations" files the options
  * name, never one the document names (its metadata, LaTeX's
@@ -361,7 +312,7 @@ LIBPANDOC_API int pandoc_abi_version(void);
  * filters), nor the data directory's styles; any other file or URL is
  * missing, with the message a missing file gets, and nothing is fetched.
  *
- * "citeproc-files": {"NAME": "TEXT", ...} (libpandoc's, from 1.14): files
+ * "citeproc-files": {"NAME": "TEXT", ...} (libpandoc's): files
  * for that sandboxed citeproc, given as their contents, for a caller that
  * reads them itself (a wasm filter, whose calls to pandoc read no file). It
  * needs the sandbox ("sandbox": true, or "untrusted"; without it, a
@@ -395,41 +346,38 @@ LIBPANDOC_API int pandoc_abi_version(void);
  * call's is a temporary directory of its own), a name pandoc doesn't look up
  * (above: "style" for csl: style).
  *
- * The include step (libpandoc's, from 1.15): "panclude" among the
+ * The include step (libpandoc's): "panclude" among the
  * "filters" (and -F panclude on a command line: pandoc_convert_args,
  * pandoc_main) is panclude (https://github.com/ickc/panclude, whose SPEC.md
- * is its contract), the include attribute of code blocks, divs and (from
- * 1.17) an image alone in its paragraph, run
- * there, as its Lua filter panclude.lua runs under stock pandoc: the file's
- * content goes after the element's own, which isn't looked at (from 1.16;
- * in 1.15 it replaced it). From 1.17: a paragraph whose only inline is an
- * image with include becomes a div holding the paragraph, which includes
- * the file as a div does; the media an included file's reader puts in the
- * media bag (a notebook's outputs) keep their names there; and a file is
- * read once in a conversion (one call), and parsed once for each format it
- * is read as, nothing of it kept for the next. It belongs
- * first, so that the filters after it see the files' content; it runs where
- * it is put, not moved, and filters before it see the elements as the
- * reader made them. The name is reserved: a program named panclude is not
- * run (name it ./panclude). It reads files only inside its roots: by
- * default the main document's directory (its first input file's; the
- * working directory for standard input, and for input given to
- * pandoc_convert), or with {"type": "panclude", "roots": ["DIR", ...]}
- * those directories instead (relative ones from the working directory; one
- * that isn't a directory is a PandocOptionError, also when nothing is
- * included, and so is any field but "type" and "roots"). Under pandoc's
- * sandbox ("sandbox": true, --sandbox) there is no default, as pandoc's
- * sandbox reads only the files the options name: only roots named so. A
- * path must lie inside a root as written (. and .. taken by its text) and
- * once its symbolic links are resolved; the file so resolved is what is
- * read. An include that fails (outside the roots, missing, not UTF-8, ...)
- * leaves the element as it was, with a ScriptingWarning in the log (so
- * "fail-if-warnings" makes it an error) naming the path, the file holding
- * it and the reason, never the file's content. A file included as a
+ * is its contract), the include attribute of code blocks, divs and an image
+ * alone in its paragraph, run there, as its Lua filter panclude.lua runs under
+ * stock pandoc: the file's content goes after the element's own, which isn't
+ * looked at. A paragraph whose only inline is an image with include becomes a
+ * div holding the paragraph, which includes the file as a div does; the media
+ * an included file's reader puts in the media bag (a notebook's outputs) keep
+ * their names there; and a file is read once in a conversion (one call), and
+ * parsed once for each format it is read as, nothing of it kept for the next.
+ * It belongs first, so that the filters after it see the files' content; it
+ * runs where it is put, not moved, and filters before it see the elements as
+ * the reader made them. The name is reserved: a program named panclude is not
+ * run (name it ./panclude). It reads files only inside its roots: by default
+ * the main document's directory (its first input file's; the working directory
+ * for standard input, and for input given to pandoc_convert), or with {"type":
+ * "panclude", "roots": ["DIR", ...]} those directories instead (relative ones
+ * from the working directory; one that isn't a directory is a
+ * PandocOptionError, also when nothing is included, and so is any field but
+ * "type" and "roots"). Under pandoc's sandbox ("sandbox": true, --sandbox)
+ * there is no default, as pandoc's sandbox reads only the files the options
+ * name: only roots named so. A path must lie inside a root as written (. and
+ * .. taken by its text) and once its symbolic links are resolved; the file so
+ * resolved is what is read. An include that fails (outside the roots, missing,
+ * not UTF-8, ...) leaves the element as it was, with a ScriptingWarning in the
+ * log (so "fail-if-warnings" makes it an error) naming the path, the file
+ * holding it and the reason, never the file's content. A file included as a
  * document is read in pandoc's sandbox, with no files: its own includes
- * (LaTeX's \input, RST's include) read nothing. Untrusted options may name
- * it ("filters": ["panclude"]), not its roots: it reads only inside those
- * the host gives in "untrusted" (above), and without them nothing. In
+ * (LaTeX's \input, RST's include) read nothing. Untrusted options may name it
+ * ("filters": ["panclude"]), not its roots: it reads only inside those the
+ * host gives in "untrusted" (above), and without them nothing. In
  * libpandoc.wasm the same, inside the directories its host opened. */
 LIBPANDOC_API pandoc_result *pandoc_convert(const char *options, size_t options_len,
                                             const char *input, size_t input_len);
@@ -461,7 +409,7 @@ LIBPANDOC_API pandoc_result *pandoc_convert_args(int argc, const char *const *ar
  *              "html5+smart". JSON filters aren't told these;
  *            "reader-options": the reader's options, what a JSON filter gets
  *              in PANDOC_READER_OPTIONS;
- *            "writer-options": the writer's options (from 1.10), what a JSON
+ *            "writer-options": the writer's options, what a JSON
  *              filter run by libpandoc gets in PANDOC_WRITER_OPTIONS (pandoc
  *              tells only Lua filters: PANDOC_WRITER_OPTIONS there). Lua's
  *              fields and values, keyed as the reader's options are
@@ -474,8 +422,8 @@ LIBPANDOC_API pandoc_result *pandoc_convert_args(int argc, const char *const *ar
  *              PANDOC_WRITER_OPTIONS without "variables" when the whole would
  *              be longer than 32,000 bytes (an environment variable's limit,
  *              on Windows);
- *            "sandbox": true when pandoc's sandbox is on for the conversion
- *              (from 1.13), however it was set: "sandbox": true or
+ *            "sandbox": true when pandoc's sandbox is on for the conversion,
+ *              however it was set: "sandbox": true or
  *              "untrusted" in the options, --sandbox, a defaults file; else
  *              false. What a JSON filter run by libpandoc gets in
  *              PANDOC_SANDBOX ("true" or "false"; pandoc tells filters
@@ -491,15 +439,15 @@ LIBPANDOC_API pandoc_result *pandoc_convert_args(int argc, const char *const *ar
  * fn returns 0 and puts the new document, as pandoc's JSON, in out with
  * pandoc_buffer_set; or returns nonzero and puts a UTF-8 error message in
  * out, which fails the conversion with a PandocFilterError. A filter whose
- * fn is NULL fails it so too (from 1.9; before, it crashed; in
- * libpandoc.wasm, NULL is the host's import libpandoc.filter instead).
+ * fn is NULL fails it so too (in libpandoc.wasm, NULL is the host's import
+ * libpandoc.filter instead).
  *
  * fn may call libpandoc again (pandoc_convert, pandoc_query, ...), for
  * example to parse a fragment of text; those are separate conversions.
  *
  * fn may be called twice for one place in one call, rarely: when the call
  * failed with "<<loop>>" after fn ran, and libpandoc makes it again (see
- * Threads; from 1.10). What fn does besides answering (counting, writing
+ * Threads). What fn does besides answering (counting, writing
  * a file) then happens twice. */
 typedef struct pandoc_buffer pandoc_buffer;
 
@@ -508,6 +456,7 @@ typedef int (*pandoc_filter_fn)(void *userdata,
                                 const char *context, size_t context_len,
                                 pandoc_buffer *out);
 
+/* The caller makes an array of these, so it never gains a field. */
 typedef struct pandoc_filter {
     pandoc_filter_fn fn;
     void *userdata;
@@ -535,28 +484,25 @@ LIBPANDOC_API pandoc_result *pandoc_convert_args_filters(int argc, const char *c
 
 /* The pandoc command, in this process: what running `pandoc` with these
  * arguments would do. argv[0] is the program's name (for pandoc's usage
- * messages; --help's from 1.11, before the process's). pandoc reads
- * standard input and writes standard output and
- * standard error itself, answers informational options (--version,
- * --list-*, -D, --help, ...), and reports errors, all as the command does;
- * the return value is the exit status pandoc would exit with. Arguments
- * are decoded as the pandoc command decodes its own: in the file system's
- * encoding (the locale's, keeping bytes that aren't text, so that any
- * file name works), on Windows as UTF-8 (from 1.9; before, as UTF-8
- * everywhere, and an argument that wasn't ended the process). Standard
- * output closed by its reader (a broken pipe, SIGPIPE ignored) ends the
- * command with status 0, as it ends pandoc, but returns (from 1.9; before,
- * the process exited). --version prints pandoc-cli's lines, saying what
- * pandoc_main does: "Features: -server +lua" and the scripting engine.
+ * messages). pandoc reads standard input and writes standard output and
+ * standard error itself, answers informational options (--version, --list-*,
+ * -D, --help, ...), and reports errors, all as the command does; the return
+ * value is the exit status pandoc would exit with. Arguments are decoded as
+ * the pandoc command decodes its own: in the file system's encoding (the
+ * locale's, keeping bytes that aren't text, so that any file name works), on
+ * Windows as UTF-8. Standard output closed by its reader (a broken pipe,
+ * SIGPIPE ignored) ends the command with status 0, as it ends pandoc, but
+ * returns. --version prints pandoc-cli's lines, saying what pandoc_main does:
+ * "Features: -server +lua" and the scripting engine.
  *
  * filters_json, if not NULL, is a JSON array (as the "filters" option)
  * replacing the filters pandoc found in the arguments and defaults files;
  * it may name filters[i] as {"type": "callback", "index": i}, and the
- * include step with its roots, {"type": "panclude", "roots": [...]} (from
- * 1.15; -F panclude in the arguments is the step with the default roots:
- * pandoc_convert). A
- * pandoc-compatible command line uses {"query": "parse-args"} to see those
- * filters, then this to run some of them in process.
+ * include step with its roots, {"type": "panclude", "roots": [...]} (-F
+ * panclude in the arguments is the step with the default roots:
+ * pandoc_convert). A pandoc-compatible command line uses {"query":
+ * "parse-args"} to see those filters, then this to run some of them in
+ * process.
  *
  * `lua` as the first argument (or a program named pandoc-lua) runs pandoc
  * as a Lua interpreter, as `pandoc lua` does. A script's os.exit exits the
@@ -566,13 +512,10 @@ LIBPANDOC_API pandoc_result *pandoc_convert_args_filters(int argc, const char *c
  * the command does, so a second call reading it in the same process (or
  * libpandoc.wasm instance) fails ("handle is closed"); calls naming their
  * input files can be made one after another. Descriptor 0 is then
- * /dev/null (from 1.13, not on Windows; also after a conversion given no
- * input), so that what reads it later (`pandoc lua`, the host) finds it
- * empty: before, it stayed free, and the next file the process opened
- * took it (the runtime's own, when pandoc grew its threads: `pandoc lua`
- * then failed or hung).
+ * /dev/null (not on Windows; also after a conversion given no input), so that
+ * what reads it later (`pandoc lua`, the host) finds it empty.
  *
- * In libpandoc.wasm (from 1.11) standard input, output and error are WASI's
+ * In libpandoc.wasm standard input, output and error are WASI's
  * descriptors 0, 1 and 2, which the host connects, and the files are those
  * of the directories it gives. Filters: Lua runs inside; JSON filters can't
  * (WASI starts no programs: a PandocFilterError, status 83, "libpandoc.wasm
@@ -602,7 +545,7 @@ LIBPANDOC_API int pandoc_main(int argc, const char *const *argv,
  * the reading options that read no files (not data-dir, resource-path,
  * abbreviations), for untrusted code; the abbreviations are then pandoc's
  * own, or PANDOC_DATA_DIRS's (as for pandoc_convert). "untrusted" may be
- * an object there too, {"cancel-token": N} (from 1.14), but without
+ * an object there too, {"cancel-token": N}, but without
  * "panclude-roots" (a PandocOptionError: no filters run here).
  * "citeproc-files" is pandoc_convert's only (readers run no citeproc):
  * here an unknown option, and refused for untrusted code, both a
@@ -610,7 +553,7 @@ LIBPANDOC_API int pandoc_main(int argc, const char *const *argv,
  * text is prepared as pandoc prepares its input (tabs expanded unless
  * preserve-tabs, carriage returns dropped).
  *
- * "timeout" in "options" (from 1.10), as for pandoc_convert, is the whole
+ * "timeout" in "options", as for pandoc_convert, is the whole
  * call's: the readers run in parallel, and the call returns within about
  * that long. An input not read by then is {"error": {"kind": "Timeout",
  * ...}} in its place, and the others are kept; the call itself fails with
@@ -623,8 +566,7 @@ LIBPANDOC_API int pandoc_main(int argc, const char *const *argv,
  *
  * result->log: pandoc's messages, as a conversion's (the reader's warnings,
  * such as an include file not found): the setup's, then each input's, in
- * the order of the inputs (from 1.9; before, they were printed on standard
- * error, and the log was []). */
+ * the order of the inputs. */
 LIBPANDOC_API pandoc_result *pandoc_read_many(const char *request, size_t request_len);
 
 /* Ask pandoc for information. query is a JSON object with a "query" key:
@@ -646,20 +588,19 @@ LIBPANDOC_API pandoc_result *pandoc_read_many(const char *request, size_t reques
  *                                         command-line arguments: {"filters":
  *                                         [...], "sandbox": true|false}
  *                                         (defaults files included;
- *                                         "sandbox" from 1.13: --sandbox),
+ *                                         "sandbox": --sandbox),
  *                                         or {"informational": "VersionInfo"},
  *                                         or {"subcommand": "lua"} (or
  *                                         "server"), whose arguments aren't
  *                                         pandoc's options
- * The answer is JSON, in result->output. With "untrusted": true (or an
- * object: from 1.14, which can't hold a "cancel-token" here, nor a
- * "panclude-roots", a PandocOptionError), as for pandoc_convert, only those that read nothing
- * of the user's: not default-template nor parse-args. Any other value of
- * "untrusted" but false is a PandocOptionError (from 1.14; before, the
- * query was answered as trusted). */
+ * The answer is JSON, in result->output. With "untrusted": true (or an object,
+ * which can't hold a "cancel-token" here, nor a "panclude-roots", a
+ * PandocOptionError), as for pandoc_convert, only those that read nothing of
+ * the user's: not default-template nor parse-args. Any other value of
+ * "untrusted" but false is a PandocOptionError. */
 LIBPANDOC_API pandoc_result *pandoc_query(const char *query, size_t query_len);
 
-/* Cancelling a call (from 1.13): for a binding to stop a long conversion
+/* Cancelling a call: for a binding to stop a long conversion
  * (Ctrl-C, a cancel button) from another thread while it runs.
  *
  * pandoc_cancel_token_new() makes a token: a number (from 1, never reused;
@@ -672,7 +613,7 @@ LIBPANDOC_API pandoc_result *pandoc_query(const char *query, size_t query_len);
  * "untrusted" options can't name one (a PandocOptionError): libpandoc
  * can't tell the host's number from one the code wrote. The host gives
  * its own token inside "untrusted" instead, which it writes itself:
- * "untrusted": {"cancel-token": N} (from 1.14; the same rules and errors).
+ * "untrusted": {"cancel-token": N} (the same rules and errors).
  * And the calls such code makes from inside a callback inherit the
  * conversion's tokens (below).
  *

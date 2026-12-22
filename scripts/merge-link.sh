@@ -10,11 +10,11 @@
 #   rebuilding GHC's reinstallable boot packages from source. GHC's own
 #   non-reinstallable libraries (base, ghc-internal, template-haskell, ...)
 #   come only non-PIC, so they stay shared (~11 libraries). Their symbols are
-#   the only ones libpandoc.so leaves unresolved; those of the archives are
-#   local to it (--exclude-libs).
+#   the only ones libpandoc.so leaves unresolved.
 # - macOS: all code is position-independent, GHC's libraries and the runtime
-#   included, so every Haskell package is linked in. Only the symbols of
-#   libpandoc.def are exported.
+#   included, so every Haskell package is linked in.
+#
+# Either way only the symbols of libpandoc.def are exported.
 #
 # Any other link (the library component's own shared library, say) passes
 # through.
@@ -88,17 +88,18 @@ done
 
 echo "merge-link: ${#archives[@]} Haskell packages linked in," \
 	"$( (printf '%s\n' "${kept[@]}" | grep -c '^-lHS') || true) shared" >&2
+exports=$(mktemp)
+trap 'rm -f "$index" "$exports"' EXIT
+names=$(awk '/^EXPORTS/ {e = 1; next} e && NF {print $1}' "$here/../libpandoc.def")
 if [[ -n $darwin ]]; then
 	# ld64 searches archives repeatedly, so no grouping is needed
-	exports=$(mktemp)
-	trap 'rm -f "$index" "$exports"' EXIT
-	awk '/^EXPORTS/ {e = 1; next} e && NF {print "_" $1}' \
-		"$here/../libpandoc.def" >"$exports"
+	printf '_%s\n' $names >"$exports"
 	"$cc" "${kept[@]}" ${archives[@]+"${archives[@]}"} -Wl,-exported_symbols_list,"$exports"
 else
 	# --no-as-needed: the shared libraries come before the archives that
 	# use them, and Alpine's (musl's) GCC drops them otherwise (glibc's
 	# toolchains link so by default)
-	exec "$cc" -Wl,--no-as-needed "${kept[@]}" -Wl,--exclude-libs,ALL \
+	{ echo "{ global:"; printf '%s;\n' $names; echo "local: *; };"; } >"$exports"
+	"$cc" -Wl,--no-as-needed "${kept[@]}" -Wl,--version-script,"$exports" \
 		-Wl,--start-group ${archives[@]+"${archives[@]}"} -Wl,--end-group
 fi

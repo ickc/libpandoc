@@ -15,15 +15,15 @@ PYODIDE=... PANIR_WHEEL=... node wasm/test-pyodide.mjs   # Python filters in Pyo
 - **Exports:** `pandoc_init`, `pandoc_abi_version`, `pandoc_convert`,
   `pandoc_convert_args`, `pandoc_convert_filters`,
   `pandoc_convert_args_filters`, `pandoc_read_many`, `pandoc_query`,
-  `pandoc_main` (1.11), `pandoc_result_free`, `pandoc_buffer_set`,
+  `pandoc_main`, `pandoc_result_free`, `pandoc_buffer_set`,
   `malloc`, `free`, `chdir` (wasi-libc's: pandoc's working directory).
   Call `_initialize` (WASI's reactor start), then `pandoc_init`. Not
   `pandoc_set_num_threads` (one thread) nor `pandoc_shutdown`, nor the
-  cancel functions (1.13): with one thread nothing can call them while a
+  cancel functions: with one thread nothing can call them while a
   call runs, so a host stops a call from outside (wasmtime's epoch
   interruption, a Worker's `terminate()`), which stops the instance (see
   "When an instance stops"); `"cancel-token"` there names no token. A
-  callback's `"sandbox"` (1.13) is pandoc's own sandbox: the module can't
+  callback's `"sandbox"` is pandoc's own sandbox: the module can't
   know which directories its host opened, so a host running it as a
   directory sandbox tells the filters it runs outside it `true` itself.
 - **The command:** `pandoc_main` runs `pandoc ARGS` in the module, on WASI's
@@ -50,21 +50,19 @@ PYODIDE=... PANIR_WHEEL=... node wasm/test-pyodide.mjs   # Python filters in Pyo
   provide (a preopened directory, or an in-memory one in the browser).
   Each call makes a directory there for its input, output and log, and
   removes it when it ends, also when it fails or runs out of time; a
-  directory it can't remove fails the call. (Before 1.11 every call's
-  stayed: the `directory` package's recursive removal `dup`s a descriptor,
-  which WASI lacks, and the failure was ignored.) `node.mjs` makes `/tmp`
+  directory it can't remove fails the call. `node.mjs` makes `/tmp`
   a new directory of the system's for each instance (`pandoc.tmp`), and
   removes it with `close()` (or `using`), else when the instance is
   garbage-collected, else when the process exits; `browser.mjs`'s is a
   `Map` in memory, emptied by `close()`. A closed instance throws a
   `StoppedError`.
-- **The include step** (1.15: the top-level README) is
+- **The include step** (the top-level README) is
   [panclude](https://github.com/ickc/panclude)'s `include` attribute run
   inside the conversion: a code block, raw block or div naming a file
-  gets the file's content after its own, and (1.17) an image alone in its
+  gets the file's content after its own, and an image alone in its
   paragraph a div around the paragraph, so that every filter after the
   step sees the content as if the document held it. A file is read once
-  in a conversion (1.17). Off unless named in `options.filters`:
+  in a conversion. Off unless named in `options.filters`:
   `"panclude"`, or `{ type: "panclude", roots: [...] }`; `main`'s `-F
   panclude` (a host's `parse-args` gives `{ type: "json", path:
   "panclude" }`, which libpandoc runs as the step: a host turns only
@@ -109,7 +107,7 @@ PYODIDE=... PANIR_WHEEL=... node wasm/test-pyodide.mjs   # Python filters in Pyo
   | Chromium | 138, 153 | 127, 131, 136 |
   | Firefox | 132, 155 | 127 |
   | WebKit (Safari) | 18.2, 18.4, 18.5, 26.6 | 17.4 (times out) |
-  | Node | 26 | 22 segfaults on some inputs (early exnref), as upstream's pandoc.wasm does through its exports |
+  | Node | 24, 26 | 22 segfaults on some inputs (early exnref), as upstream's pandoc.wasm does through its exports |
 
   Loading takes 0.2 s in Chromium and Firefox, and 1.4 s (WebKit 26.6) to
   7.7 s (WebKit 18.2) in WebKit. 800 paragraphs of markdown to HTML: 0.3–0.6
@@ -279,7 +277,7 @@ PYODIDE=... PANIR_WHEEL=... node wasm/test-pyodide.mjs   # Python filters in Pyo
   options that read or write files, fetch resources or run programs (the
   list every host shares, in `LibPandoc.Untrusted`). A filter running
   citeproc on files it reads itself gives them as their contents,
-  `"citeproc-files"` (1.14; the header), as pandoc reads no file for it.
+  `"citeproc-files"` (the header), as pandoc reads no file for it.
   The same `"untrusted": true` works in `convert`'s options for untrusted
   documents or options in general.
   `{ maxMemory }` (bytes; in Node, by default `$LIBPANDOC_WASM_MAX_MEMORY`,
