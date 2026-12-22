@@ -69,8 +69,8 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Typeable (cast)
 import System.Directory (doesDirectoryExist, getSymbolicLinkTarget, makeAbsolute)
-import System.FilePath (isAbsolute, joinPath, normalise, pathSeparator, splitDirectories,
-                        takeDirectory, takeDrive, (</>))
+import System.FilePath (hasTrailingPathSeparator, isAbsolute, joinPath, normalise, pathSeparator,
+                        splitDirectories, takeDirectory, takeDrive, (</>))
 import System.IO.Error (isDoesNotExistError)
 import Text.Pandoc.Class (PandocMonad, getMediaBag, report, sandbox, setMediaBag)
 import Text.Pandoc.Definition
@@ -410,18 +410,15 @@ selectLines opts text
       Nothing -> l
       Just d -> T.drop (fromInteger (min d (toInteger (T.length (T.takeWhile (== ' ') l))))) l
 
--- | A whole number in decimal digits, that fits in 64 bits (as Lua's
--- integers); a minus sign only if @negative@.
+-- | A whole number in one to nine decimal digits; a minus sign only if
+-- @negative@.
 whole :: Bool -> T.Text -> Maybe Integer
 whole negative t = case T.uncons t of
-  Just ('-', ds) | negative -> fits . negate =<< digits ds
-  _ -> fits =<< digits t
+  Just ('-', ds) | negative -> negate <$> digits ds
+  _ -> digits t
   where
     digits ds
-      | not (T.null ds) && T.all isDigit ds = Just (read (T.unpack ds))
-      | otherwise = Nothing
-    fits x
-      | x >= -9223372036854775808 && x <= 9223372036854775807 = Just x
+      | not (T.null ds) && T.length ds <= 9 && T.all isDigit ds = Just (read (T.unpack ds))
       | otherwise = Nothing
 
 ------------------------------------------------------------------------
@@ -582,7 +579,9 @@ directoryOf p = case T.breakOnEnd "/" p' of
 -- | The file an element names, checked: its path (empty, a URL, in a
 -- document read from a URL), the depth, then the roots: the path as
 -- written must lie inside one, and so must the file once symbolic links
--- are resolved. The reason when it names none it may read.
+-- are resolved. One written as a directory (@a.md/@, @a.md/.@) can't be
+-- read, whatever is there: resolving it would drop its end. The reason
+-- when it names none it may read.
 locate :: MonadIO m => Env -> Ctx -> T.Text -> ExceptT T.Text m Located
 locate env ctx path = do
   when (T.null path) $ throwError "the path is empty"
@@ -594,6 +593,7 @@ locate env ctx path = do
       -- (</> keeps p when it is absolute)
       written = base </> p
   unless (inside (lexical written)) $ throwError "outside the roots"
+  when (hasTrailingPathSeparator (T.unpack (fromMaybe path (T.stripSuffix "." path)))) $ throwError "cannot be read"
   file <- resolved written
   unless (inside file && inside (lexical file)) $
     throwError "a symbolic link leads outside the roots"

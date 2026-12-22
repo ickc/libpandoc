@@ -226,9 +226,10 @@ image's relative path does); and a file is read once in a conversion,
 however many elements include it, and parsed once for each format it is
 read as: every include of it sees the same content, or fails for the same
 reason. Nothing read is kept from one conversion to the next. Its
-specification (`SPEC.md` there) is the contract, and its cases run in this
-repository's CI against the step built in (`test/panclude.mjs`, natively
-and in libpandoc.wasm). Under stock pandoc, its Lua filter `panclude.lua`
+specification (`SPEC.md` there, version 0.1) is the contract, and its cases
+run in this repository's CI against the step built in (`test/panclude.mjs`,
+natively and in libpandoc.wasm), as do random documents against the Lua
+filter (`test/panclude-compare.py`). Under stock pandoc, its Lua filter `panclude.lua`
 is the same behaviour, with what a Lua filter can do: it reads whatever
 the process can, and doesn't know the main reader's name (libpandoc tells
 it, `PANDOC_INPUT_FORMAT`).
