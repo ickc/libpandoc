@@ -133,7 +133,9 @@ jobs:
         run: bash scripts/build.sh dist
 
       - name: Save cabal store
-        if: always() && steps.cache.outputs.cache-hit != 'true'
+        # (a failed build's store is whole, a cancelled one's is not: saved,
+        # it broke cabal's plan in every later run of its pull request)
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.store.outputs.path }}
@@ -250,7 +252,7 @@ jobs:
         run: bash scripts/build-wasm.sh dist/wasm
 
       - name: Save wasm cabal store
-        if: always() && steps.cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.ghc-wasm/.cabal
