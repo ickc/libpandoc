@@ -96,9 +96,11 @@ import qualified Data.Set as Set
 import Text.Pandoc.Data (readDataFile)
 import Text.Pandoc.Citeproc (processCitations)
 import Text.Pandoc.Class (FileInfo (..), PandocIO, PandocMonad, addToFileTree,
-                          findFileWithDataFallback, getCurrentTime, getLog,
-                          insertInFileTree, readFileStrict, runIO, runIOorExplode,
-                          runPure, sandbox, sandboxWithFileTree, setResourcePath,
+                          findFileWithDataFallback, getCurrentTime,
+                          getInputFiles, getLog, insertInFileTree, readFileStrict,
+                          runIO, runIOorExplode,
+                          runPure, sandbox, sandboxWithFileTree, setInputFiles,
+                          setResourcePath,
                           setUserDataDir, setVerbosity)
 import Text.Pandoc.Options (ReaderOptions (..), def)
 import Text.Pandoc.Readers (Reader (..), getReader)
@@ -195,19 +197,22 @@ hsConvertFilters optPtr optLen inPtr inLen hasIn filters nFilters = respond $ do
         (token, v3) <- cancelToken v2
         (hostRoots, v3') <- Panclude.hostRoots isUntrusted v3
         (given, v4) <- citeprocFiles v3'
-        (named, v4') <- Panclude.filterEntries v4
+        (name, v4a) <- inputName v4
+        when (isJust name && isNothing input) $
+          Left "\"input-name\" names the input given to pandoc_convert, and none is"
+        (named, v4') <- Panclude.filterEntries v4a
         v5 <- callbackFilters (fromIntegral nFilters) v4'
         f <- Aeson.parseEither Aeson.parseJSON v5
         opts <- orderedMetadata ["metadata"] json (f defaultOpts)
         when (isJust given && not (optSandbox opts)) $
           Left "\"citeproc-files\" needs pandoc's sandbox (\"sandbox\": true, or \"untrusted\"): without it citeproc reads the files from the disk"
-        pure (limit, token, isUntrusted, fromMaybe [] given, (hostRoots, named), opts)
+        pure (limit, token, isUntrusted, fromMaybe [] given, name, (hostRoots, named), opts)
   case parsed of
     Left e -> throwIO $ PandocOptionError $ T.pack e
-    Right (limit, token, noUserData, given, roots, opts) -> do
+    Right (limit, token, noUserData, given, name, roots, opts) -> do
       cs <- cancelScope token
       limited limit $ cancellable cs $
-        convert (withHooks cs given roots filters (fromIntegral nFilters)) noUserData opts input
+        convert (withHooks cs given name roots filters (fromIntegral nFilters)) noUserData opts input
 
 -- | The path standing for callback filter @i@: a Lua filter's, so that
 -- pandoc hands it to the engine, where 'withCallbacks' catches it.
@@ -321,10 +326,12 @@ withoutCitations opts = case writerFormat of
 -- running them, citeproc in the sandbox (with the files @given@), the
 -- include step (with its @roots@: the host's for untrusted options, and
 -- those its entries name, 'Panclude.filterEntries'). @stdinFile@: the file
--- holding pandoc_convert's input, which is standard input to the step.
-withHooks :: [MVar ()] -> [(FilePath, B.ByteString)] -> (Maybe [FilePath], [[FilePath]])
+-- holding pandoc_convert's input, which is standard input to the step and
+-- to Lua filters, or the file the options say it is (@inName@: 'inputName').
+withHooks :: [MVar ()] -> [(FilePath, B.ByteString)] -> Maybe FilePath
+          -> (Maybe [FilePath], [[FilePath]])
           -> Ptr () -> Int -> Opt -> Maybe FilePath -> ScriptingEngine -> ScriptingEngine
-withHooks cs given (hostRoots, named) filters n opts stdinFile engine =
+withHooks cs given inName (hostRoots, named) filters n opts stdinFile engine =
   engine { engineApplyFilter = apply }
   where
     apply :: (PandocMonad m, MonadIO m)
@@ -349,7 +356,7 @@ withHooks cs given (hostRoots, named) filters n opts stdinFile engine =
       | path == Panclude.entryPath = include bare env doc
       | Just i <- stripPrefix Panclude.entryPrefix path
       , [(k, "")] <- reads i, k >= 0, k < length named = include (Just (named !! k)) env doc
-      | otherwise = engineApplyFilter engine env args path doc
+      | otherwise = withInputName (engineApplyFilter engine env args path doc)
     -- an entry naming no roots: the main document's directory; for
     -- untrusted options the host's roots, under pandoc's sandbox none
     bare = case hostRoots of
@@ -359,10 +366,24 @@ withHooks cs given (hostRoots, named) filters n opts stdinFile engine =
     include :: (PandocMonad m, MonadIO m) => Maybe [FilePath] -> Environment -> Pandoc -> m Pandoc
     include roots env = Panclude.panclude Panclude.Config
       { Panclude.cfgRoots = roots
-      , Panclude.cfgDocument = Panclude.document stdinFile (optInputFiles opts)
+      , Panclude.cfgDocument = case (inName, stdinFile) of
+          (Just name, Just f) | (g : _) <- fromMaybe [] (optInputFiles opts), g == f ->
+            Panclude.document Nothing (Just [name])
+          _ -> Panclude.document stdinFile (optInputFiles opts)
       , Panclude.cfgFormat = inputFormat opts
       , Panclude.cfgReader = envReaderOptions env
       }
+    -- a Lua filter's PANDOC_STATE.input_files: the input's name in place of
+    -- the file holding it, while the filter runs. (A URL is then also what
+    -- the filter's own relative fetches start from, as for an input file
+    -- that is one. Untrusted options have no Lua filters.)
+    withInputName :: PandocMonad m => m a -> m a
+    withInputName run = case inName of
+      Nothing -> run
+      Just name -> do
+        files <- getInputFiles
+        setInputFiles [if Just f == stdinFile then name else f | f <- files]
+        run <* setInputFiles files
 
 -- | Run a JSON filter as pandoc's own Text.Pandoc.Filter.JSON does (the
 -- interpreter by file extension, the same environment), and also tell it
@@ -466,7 +487,7 @@ hsConvertArgsFilters argc argv inPtr inLen hasIn filters nFilters = respond $ do
   cs <- cancelScope Nothing
   case parsed of
     Right opts -> cancellable cs $
-      convert (withHooks cs [] (Nothing, []) filters (fromIntegral nFilters)) False opts input
+      convert (withHooks cs [] Nothing (Nothing, []) filters (fromIntegral nFilters)) False opts input
     Left (OptError e) -> throwIO e
     Left info -> throwIO $ PandocOptionError $
       "informational option (" <> T.pack (takeWhile (/= ' ') (show info)) <>
@@ -787,7 +808,7 @@ hsMain argc argv fPtr fLen filters nFilters = handleAll (const (pure 1)) $ do
               -- (a call from a callback filter: cancelled with its conversion)
               cs <- cancelScope Nothing
               whileNotCancelled cs $
-                convertWithOpts (withHooks cs [] (Nothing, named) filters (fromIntegral nFilters)
+                convertWithOpts (withHooks cs [] Nothing (Nothing, named) filters (fromIntegral nFilters)
                                            opts Nothing engine)
                                 (routeFilters opts)
     -- pandoc-cli's, for what pandoc_main does: no server, pandoc lua but
@@ -1129,6 +1150,17 @@ citeprocFiles (Aeson.Object o) = case KM.lookup "citeproc-files" o of
     file (k, Aeson.String text) = Right (T.unpack (K.toText k), TE.encodeUtf8 text)
     file (k, _) = Left ("\"citeproc-files\": the contents of " <> show (K.toText k) <> " are not text")
 citeprocFiles v = Right (Nothing, v)
+
+-- | libpandoc's option @"input-name"@ (@pandoc_convert@): the file the
+-- input given stands for, and the options without it. Nothing is read by
+-- that name.
+inputName :: Aeson.Value -> Either String (Maybe FilePath, Aeson.Value)
+inputName (Aeson.Object o) = case KM.lookup "input-name" o of
+  Nothing -> Right (Nothing, Aeson.Object o)
+  Just (Aeson.String name) | not (T.null name) ->
+    Right (Just (T.unpack name), Aeson.Object (KM.delete "input-name" o))
+  Just v -> Left ("\"input-name\" is a file's name, not " <> UTF8.toStringLazy (Aeson.encode v))
+inputName v = Right (Nothing, v)
 
 -- | The tokens a call stops for: its own, and those of the calls it runs
 -- inside (it was made by a callback filter of theirs, on its thread). An

@@ -337,23 +337,23 @@ test("the environment: none of the process's by default, the host's own only", (
   assert.deepEqual([t.env, t["test-env"]], [OWN, {}]);
 }));
 
-test("the environment: given by name (the values when the filter is made) or with values", () => withEnv(TEST_ENV, async () => {
+test("the environment: given by name (the values when the filter runs) or with values", () => withEnv(TEST_ENV, async () => {
   const f = await filter("conversion", { env: ["LIBPANDOC_TEST_A", "LIBPANDOC_TEST_MISSING", "LIBPANDOC_TEST_A"] });
   await withEnv({ LIBPANDOC_TEST_A: "later" }, () => {
-    assert.deepEqual(seen(f), [["LIBPANDOC_TEST_A"], { LIBPANDOC_TEST_A: "a" }]);
+    assert.deepEqual(seen(f), [["LIBPANDOC_TEST_A"], { LIBPANDOC_TEST_A: "later" }]);
   });
   const g = await filter("conversion", { env: { LIBPANDOC_TEST_B: "given", LIBPANDOC_TEST_C: "c" } });
   assert.deepEqual(seen(g), [["LIBPANDOC_TEST_B", "LIBPANDOC_TEST_C"], { LIBPANDOC_TEST_B: "given", LIBPANDOC_TEST_C: "c" }]);
   for (const env of [[], {}]) assert.deepEqual(seen(await filter("conversion", { env })), [[], {}]);
 }));
 
-test("LIBPANDOC_WASM_ENV: read when the filter is made; the API's env replaces it", () => withEnv(TEST_ENV, async () => {
+test("LIBPANDOC_WASM_ENV: read when the filter runs; the API's env replaces it", () => withEnv(TEST_ENV, async () => {
   const names = ",LIBPANDOC_TEST_A,,LIBPANDOC_TEST_MISSING,LIBPANDOC_TEST_B,LIBPANDOC_TEST_A,";
-  const f = await withEnv({ LIBPANDOC_WASM_ENV: names }, () => filter("conversion"));
-  await withEnv({ LIBPANDOC_TEST_A: "later", LIBPANDOC_TEST_MISSING: "late" }, () => {
-    assert.deepEqual(seen(f), [["LIBPANDOC_TEST_A", "LIBPANDOC_TEST_B"], { LIBPANDOC_TEST_A: "a", LIBPANDOC_TEST_B: "b" }]);
+  const f = await withEnv({ LIBPANDOC_WASM_ENV: "LIBPANDOC_TEST_SECRET" }, () => filter("conversion"));
+  await withEnv({ LIBPANDOC_WASM_ENV: names, LIBPANDOC_TEST_A: "later" }, () => {
+    assert.deepEqual(seen(f), [["LIBPANDOC_TEST_A", "LIBPANDOC_TEST_B"], { LIBPANDOC_TEST_A: "later", LIBPANDOC_TEST_B: "b" }]);
   });
-  assert.deepEqual(seen(await filter("conversion")), [[], {}]); // (made with it unset)
+  assert.deepEqual(seen(f), [[], {}]); // (run with it unset)
   await withEnv({ LIBPANDOC_WASM_ENV: names }, async () => {
     for (const env of [[], {}]) assert.deepEqual(seen(await filter("conversion", { env })), [[], {}]);
     assert.deepEqual(seen(await filter("conversion", { env: ["LIBPANDOC_TEST_SECRET"] }))[1],
@@ -366,9 +366,9 @@ test("the environment: the host's own variables win over a grant", () => withEnv
   { ...TEST_ENV, PANDOC_SANDBOX: "yes", PANDOC_VERSION: "0" }, async () => {
     const fs = [await filter("conversion", { env: { PANDOC_VERSION: "0", PANDOC_SANDBOX: "yes" } }),
       await filter("conversion", { env: ["PANDOC_SANDBOX", "PANDOC_VERSION"] }),
-      await withEnv({ LIBPANDOC_WASM_ENV: "PANDOC_SANDBOX,PANDOC_VERSION" }, () => filter("conversion"))];
+      await filter("conversion")];
     for (const f of fs) {
-      const t = told(f).told;
+      const t = await withEnv({ LIBPANDOC_WASM_ENV: "PANDOC_SANDBOX,PANDOC_VERSION" }, () => told(f).told);
       assert.deepEqual([t["pandoc-version"], t.sandbox, t.env], [version, "false", OWN]);
     }
   }));
@@ -376,8 +376,9 @@ test("the environment: the host's own variables win over a grant", () => withEnv
 test("the environment: what can't be a name is an error naming it, never a value", () => withEnv(TEST_ENV, async () => {
   for (const [entry, bad] of [["LIBPANDOC_TEST_A,A B", "A B"], [" LIBPANDOC_TEST_A", " LIBPANDOC_TEST_A"],
     ["A\tB", "A\tB"], ["LIBPANDOC_TEST_A=canary,B", "LIBPANDOC_TEST_A=canary"], ["=canary", "=canary"]]) {
-    await withEnv({ LIBPANDOC_WASM_ENV: entry }, () => assert.rejects(filter("conversion"), (e) =>
-      e.message === `LIBPANDOC_WASM_ENV: not a variable's name: ${quoted(bad)}` && !e.message.includes("canary")));
+    const f = await filter("conversion");
+    await withEnv({ LIBPANDOC_WASM_ENV: entry }, () => assert.throws(() => told(f), (e) =>
+      e.message.includes(`LIBPANDOC_WASM_ENV: not a variable's name: ${quoted(bad)}`) && !e.message.includes("canary")));
   }
   assert.equal(quoted("A B"), '"A B"');
   assert.equal(quoted("TOKEN=canary"), '"TOKEN=..."');

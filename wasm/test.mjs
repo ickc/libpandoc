@@ -590,6 +590,31 @@ test("panclude: inside its roots only, also past a link to a directory outside (
     r = run({ filters: ["panclude"], untrusted: { "panclude-roots": ["/work/shared"] } });
     assert.match(r.out, /SHARED/);
     assert.doesNotMatch(r.out, /INSIDE|CANARY/);
+    // the input named ("input-name", 1.19): its directory is the root, also for
+    // Lua filters, though no such file is there
+    writeFileSync(join(outside, "work", "name.lua"),
+      "function Pandoc(d)\n  d.blocks:insert(pandoc.Para(table.concat(PANDOC_STATE.input_files, ';')))\n  return d\nend\n");
+    const named = { "input-name": "shared/none.md" };
+    const convert = (options, input) => p.abi.convert(JSON.stringify({ to: "plain", ...options }), input);
+    const include = '```{include="s.txt"}\n```\n\n```{include="../in.txt"}\n```\n';
+    let [status, out, , message, log] = convert({ ...named, filters: ["panclude", "name.lua"] }, include);
+    assert.equal(status, 0, message);
+    out = new TextDecoder().decode(out);
+    assert.match(out, /SHARED/);
+    assert.doesNotMatch(out, /INSIDE/);
+    assert.match(out, /^shared\/none\.md$/m);
+    assert.deepEqual(JSON.parse(log).map((m) => m.message),
+                     ['panclude: cannot include "../in.txt" in shared/none.md: outside the roots']);
+    // from untrusted options: it opens no root
+    [status, out, , message, log] = convert({ ...named, filters: ["panclude"], untrusted: true }, include);
+    assert.equal(status, 0, message);
+    assert.doesNotMatch(new TextDecoder().decode(out), /SHARED|INSIDE/);
+    assert.equal(JSON.parse(log).length, 2);
+    for (const bad of ["", 1, null, ["a.md"]]) {
+      [status, , , message] = convert({ "input-name": bad }, "x");
+      assert.notEqual(status, 0);
+      assert.match(message, /"input-name" is a file's name, not /);
+    }
     p.close();
   } finally {
     rmSync(outside, { recursive: true, force: true });

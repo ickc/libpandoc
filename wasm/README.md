@@ -297,15 +297,16 @@ PYODIDE=... PANIR_WHEEL=... node wasm/test-pyodide.mjs   # Python filters in Pyo
   `PANDOC_WRITER_OPTIONS`, `PANDOC_INPUT_FORMAT`, `PANDOC_OUTPUT_FORMAT`,
   `PANDOC_SANDBOX`), and none of the process's unless given:
   `wasmFilter`'s `env`, an array of names (in Node; their values the
-  process's when the filter is made) or an object of names and values
+  process's when the filter runs) or an object of names and values
   (anywhere: a browser has no process environment, so there only names
   with values work, and names alone are an error); `[]` or `{}`: none. In
   Node, by default, `LIBPANDOC_WASM_ENV` names some, as pandocrs, pandocpy
   and pandocjl take it: names separated by commas (empty entries skipped;
   one the process doesn't have is left out), read with their values when
-  the filter is made, as `LIBPANDOC_WASM_DIRS` is; an `env` given
+  the filter runs, as `LIBPANDOC_WASM_DIRS` is; an `env` given
   replaces it. A name that can't be a variable's (with `=`, a NUL or
-  white space) is an `Error` when the filter is made, naming it up to an
+  white space) is an `Error` (in `env` when the filter is made, in the
+  variable when it runs), naming it up to an
   `=` (what follows may be a value): `LIBPANDOC_WASM_ENV: not a
   variable's name: "A B"`, `... "TOKEN=..."`, or in `env` `NAME: not a
   variable's name: "A B"` (`NAME` the filter's `name`); so is a value with

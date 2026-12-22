@@ -26,9 +26,10 @@
 // PANDOC_OUTPUT_FORMAT, PANDOC_SANDBOX), and by default none of the
 // process's: environment variables configure filters, and they also hold
 // tokens. `env` gives a filter some: names (in Node, their values the
-// process's when the filter is made) or names with values (anywhere: a
+// process's when the filter runs) or names with values (anywhere: a
 // browser has no process environment). In Node, by default, those
-// $LIBPANDOC_WASM_ENV names (NAME,NAME), read when the filter is made. A
+// $LIBPANDOC_WASM_ENV names (NAME,NAME), read when the filter runs, as
+// $LIBPANDOC_WASM_DIRS is (and as in the other hosts). A
 // name with "=", a NUL or white space is an error; no error shows a value.
 //
 // A filter may call pandoc (libpandoc-rs's `libpandoc::read` and the like,
@@ -41,7 +42,8 @@
 // Limits: `maxMemory` (bytes; in Node, by default $LIBPANDOC_WASM_MAX_MEMORY,
 // bytes or with k, m or g, as the other hosts) caps the filter's memory: the
 // module's own maximum is lowered to it before it is compiled, so its memory
-// can't grow further. There is no timeout here, as the other hosts have: a
+// can't grow further (so $LIBPANDOC_WASM_MAX_MEMORY, unlike the others, is
+// read when the filter is made). There is no timeout here, as the other hosts have: a
 // filter runs synchronously on the conversion's thread, which nothing can
 // interrupt; run the conversion in a Worker and terminate it for one.
 
@@ -271,9 +273,9 @@ function givenEnv(env, name) {
  *  $LIBPANDOC_WASM_DIRS's, as node-dir.mjs's hostPreopens gives them,
  *  found when it runs; a `preopens` given, also [], replaces them);
  *  `env`: variables it is given besides the host's own: an array of names,
- *  their values this process's when the filter is made (Node only), or an
+ *  their values this process's when the filter runs (Node only), or an
  *  object of names and values (anywhere); by default, in Node, those
- *  $LIBPANDOC_WASM_ENV names (NAME,NAME), read then; [] or {}: none.
+ *  $LIBPANDOC_WASM_ENV names (NAME,NAME), read when it runs; [] or {}: none.
  *  `pandocVersion`: for PANDOC_VERSION (by default,
  *  the pandoc's it runs in); `pandoc`: the libpandoc.wasm (core.mjs's) the
  *  filter's calls to pandoc go to (by default, the one it runs in); `stderr`:
@@ -283,19 +285,20 @@ export async function wasmFilter(source, { name = "filter.wasm", preopens, env, 
   pandocVersion = pandoc?.query({ query: "version" }) ?? null,
   stderr = (line) => console.warn(`[${name}] ${line}`),
   maxMemory = parseMemory(globalThis.process?.env?.LIBPANDOC_WASM_MAX_MEMORY) } = {}) {
-  // (before compiling it; read now, as the directories' names are)
-  const granted = givenEnv(env, name).map(([k, v]) => `${k}=${v}`);
+  // what can't be given is an error now; the variable is read when it runs
+  if (env !== undefined) givenEnv(env, name);
+  const asked = env;
   if (maxMemory != null && source instanceof WebAssembly.Module)
     throw new Error(`${name}: maxMemory needs the module's bytes, not a compiled module`);
   if (maxMemory != null) source = withMaxMemory(source, maxMemory, name);
   const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
   const callsPandoc = WebAssembly.Module.imports(module).some((i) => i.module === "libpandoc");
   // in Node, by default, $LIBPANDOC_WASM_DIRS's directories, when it runs
-  const dirs = preopens === undefined && globalThis.process?.versions?.node
-    ? wasmDirs(globalThis.process.env.LIBPANDOC_WASM_DIRS) : null;
-  const hostPreopens = dirs?.length ? (await import("./node-dir.mjs")).hostPreopens : null;
+  const hostPreopens = preopens === undefined && globalThis.process?.versions?.node
+    ? (await import("./node-dir.mjs")).hostPreopens : null;
   const given = () => {
     if (!hostPreopens) return preopens ?? [];
+    const dirs = wasmDirs(globalThis.process.env.LIBPANDOC_WASM_DIRS);
     try {
       return hostPreopens(dirs);
     } catch (e) {
@@ -316,7 +319,7 @@ export async function wasmFilter(source, { name = "filter.wasm", preopens, env, 
     if (ctx["output-format"]) env.push(`PANDOC_OUTPUT_FORMAT=${ctx["output-format"]}`);
     // (libpandoc 1.13)
     if (typeof ctx.sandbox === "boolean") env.push(`PANDOC_SANDBOX=${ctx.sandbox}`);
-    env.push(...granted);
+    env.push(...givenEnv(asked, name).map(([k, v]) => `${k}=${v}`));
     const dirsGiven = given();
     const stdout = new File([]);
     const fds = [
@@ -327,7 +330,7 @@ export async function wasmFilter(source, { name = "filter.wasm", preopens, env, 
     ];
     // what may explain a failure: its memory limit, that it has no directory
     const hints = (maxMemory == null ? "" : ` (its memory limit: ${maxMemory} bytes, LIBPANDOC_WASM_MAX_MEMORY)`)
-      + (dirsGiven.length ? "" : dirs ? " (it was given no directory: LIBPANDOC_WASM_DIRS)" : " (it was given no directory)");
+      + (dirsGiven.length ? "" : hostPreopens ? " (it was given no directory: LIBPANDOC_WASM_DIRS)" : " (it was given no directory)");
     // debug: false, or the shim logs every call (its default when omitted)
     const wasi = new WASI([name, ctx.format ?? ""], env, fds, { debug: false });
     const imports = { wasi_snapshot_preview1: wasi.wasiImport };
