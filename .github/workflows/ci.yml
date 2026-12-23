@@ -400,21 +400,15 @@ jobs:
           git clone --depth 1 --branch "$ref" https://github.com/ickc/panclude "$RUNNER_TEMP/panclude"
           PANCLUDE=$(cygpath -m "$RUNNER_TEMP/panclude") node --test test/panclude.mjs
 
-  # Every push to main replaces the assets of the `continuous` pre-release,
-  # which downstream CI (libpandoc-python) downloads: the native builds
-  # (each with its THIRD-PARTY-NOTICES), libpandoc.wasm, its notices and its
-  # bundled JS for Pyodide; with SHA256SUMS, and a
-  # build provenance attestation of each (README: "Verifying a download").
-  # Only from main (not from pull requests, forks' included), one run at a
-  # time in order (the workflow's concurrency, and this job's).
   # A tag vX.Y.Z, the package's version (libpandoc.cabal), makes a release
-  # of the same files under its name, once: it is never replaced, so that a
-  # binding can pin its files by SHA-256.
+  # under its name: the native builds (each with its THIRD-PARTY-NOTICES),
+  # libpandoc.wasm, its notices and its bundled JS for Pyodide; with
+  # SHA256SUMS, and a build provenance attestation of each (README:
+  # "Verifying a download"). Once: it is never replaced, so that a binding
+  # can pin its files by SHA-256. A push to main releases nothing.
   publish:
     needs: [build, wasm, wasm-windows]
-    if: >-
-      github.event_name != 'pull_request' &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:
@@ -445,24 +439,9 @@ jobs:
             libpandoc-pyodide.mjs
             libpandoc-wasm-THIRD-PARTY-NOTICES.txt
             SHA256SUMS
-      # SHA256SUMS last: while the assets are being replaced, a download
-      # checked against it fails rather than passes
-      - name: Upload to the continuous release
-        if: github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          gh release view continuous >/dev/null 2>&1 ||
-            gh release create continuous --prerelease --title continuous \
-              --notes "Latest build of main. Replaced on every push. Verify a download: README.md, \"Verifying a download\"."
-          gh release upload continuous libpandoc-*.tar.gz libpandoc.wasm libpandoc-pyodide.mjs \
-            libpandoc-wasm-THIRD-PARTY-NOTICES.txt --clobber
-          gh release upload continuous SHA256SUMS --clobber
       # A draft until every file is in it; `create` fails if there is a
       # release of that name already
       - name: Release the tag
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
