@@ -6,11 +6,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { load as loadInMemory } from "./browser.mjs";
 import { load, PandocError, StoppedError } from "./node.mjs";
 import { readOptions } from "./core.mjs";
 
-const path = process.env.LIBPANDOC_WASM ?? new URL("../dist/wasm/libpandoc.wasm", import.meta.url).pathname;
+const path = process.env.LIBPANDOC_WASM ?? fileURLToPath(new URL("../dist/wasm/libpandoc.wasm", import.meta.url));
 const t0 = performance.now();
 const pandoc = await load(path);
 console.log(`# loaded in ${(performance.now() - t0).toFixed(0)} ms`);
@@ -583,6 +584,16 @@ test("panclude: inside its roots only, also past a link to a directory outside (
     r = run({ filters: [{ type: "panclude", roots: ["shared"] }] });
     assert.doesNotMatch(r.out, /INSIDE|CANARY/);
     assert.match(r.out, /SHARED/);
+    // `\` is a character of a name, on Windows too (where it names nothing):
+    // not a way from shared/ to the folder above
+    {
+      const [status, out, , , log] = p.abi.convert(
+        JSON.stringify({ to: "plain", filters: [{ type: "panclude", roots: ["shared"] }] }),
+        "```{include=\"shared/..\\in.txt\"}\n```\n");
+      assert.equal(status, 0);
+      assert.doesNotMatch(new TextDecoder().decode(out), /INSIDE/);
+      assert.deepEqual(JSON.parse(log).map((m) => m.message), [reason("shared/..\\in.txt", "not found")]);
+    }
     r = run({ filters: ["panclude"], untrusted: true });
     assert.doesNotMatch(r.out, /INSIDE|SHARED|CANARY/);
     assert.equal(r.warnings.length, 4);
