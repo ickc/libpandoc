@@ -402,7 +402,7 @@ is the ABI's (`pkg-config --atleast-version=1.20 libpandoc`).
 CI builds and tests linux-64, linux-aarch64, osx-64, osx-arm64 and win-64,
 and linux-64-musl and linux-aarch64-musl (Alpine and the like: built in the
 musllinux_1_2 container with GHC's Alpine bindist, smoke-tested on plain
-Alpine), and each push to `main` updates the `continuous` pre-release.
+Alpine); a tag makes a release of what it built.
 What the build takes from outside (actions, container images, GHC, cabal,
 ghcup, ghc-wasm-meta, npm packages) is pinned by commit, digest or
 SHA-256: the list is at the top of `.github/workflows/ci.yml`, and what a
@@ -415,7 +415,7 @@ Each release has a `SHA256SUMS` covering its assets, and every asset (and
 this repository's CI workflow, naming the commit and the run that built it.
 
 ```sh
-gh release download continuous -R ickc/libpandoc -p 'libpandoc-linux-64.tar.gz' -p SHA256SUMS
+gh release download v0.1.0 -R ickc/libpandoc -p 'libpandoc-linux-64.tar.gz' -p SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 gh attestation verify libpandoc-linux-64.tar.gz -R ickc/libpandoc
 ```
@@ -423,12 +423,9 @@ gh attestation verify libpandoc-linux-64.tar.gz -R ickc/libpandoc
 The checksum only shows the file arrived whole: `SHA256SUMS` comes from the
 same place. The attestation shows it was built by this repository's
 workflow (`--signer-workflow ickc/libpandoc/.github/workflows/ci.yml`
-narrows it to that workflow). `continuous` is replaced on every push to
-`main`, asset by asset: a download made meanwhile may not match
-`SHA256SUMS` (it is uploaded last), and should be tried again. A binding
-that needs a fixed library pins a tagged release by its SHA-256 instead:
-pushing the tag `vX.Y.Z`, the version in `libpandoc.cabal`, makes one from
-the same workflow, and it is never replaced.
+narrows it to that workflow). Pushing the tag `vX.Y.Z`, the version in
+`libpandoc.cabal`, makes a release from that workflow; it is never replaced,
+so a binding pins it by its SHA-256.
 
 ## License
 

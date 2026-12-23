@@ -15,6 +15,8 @@ names the pandoc it embeds.
 - The include step makes the tabs of an included document spaces, as
   pandoc makes the main document's (`"tab-stop"`, unless
   `"preserve-tabs"`). A file included as code keeps its own.
+- The `continuous` pre-release, main's newest build, is gone: a download is a
+  numbered release's.
 
 ## 1.20 (package 0.1.0, 2026-12-22)
 

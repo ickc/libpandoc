@@ -331,7 +331,7 @@ PYODIDE=... PANIR_WHEEL=... node wasm/test-pyodide.mjs   # Python filters in Pyo
   `load(url, { tmp: emscriptenDirectory(py.FS, "/tmp") })`. `pyodide.mjs`
   does this for libpandoc-python (Pyodide's `/` and `/tmp` as pandoc's),
   and `scripts/bundle-pyodide.sh` bundles it into one file,
-  `libpandoc-pyodide.mjs`, which the `continuous` release carries and
+  `libpandoc-pyodide.mjs`, which each release carries and
   libpandoc-python's wheel for Pyodide ships. libpandoc-python on Pyodide
   passes its tests on it but the 3 that need threads. `chdir(path)` sets
   pandoc's working directory (wasi-libc's, `/` at first), against which
