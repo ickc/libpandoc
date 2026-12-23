@@ -382,6 +382,7 @@ withHooks cs given inName (hostRoots, named) filters n opts stdinFile engine =
       , Panclude.cfgRead = \format -> fmap (\f ropts text -> either (const Nothing) Just <$>
           Formats.readText f format ropts [] text) <$> Formats.find format
       , Panclude.cfgReader = envReaderOptions env
+      , Panclude.cfgKeepTabs = optPreserveTabs opts
       }
     -- a Lua filter's PANDOC_STATE.input_files: the input's name, or "-" as
     -- for pandoc's standard input, in place of the file holding it, while the filter runs. (A URL is then also what

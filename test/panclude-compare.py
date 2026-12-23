@@ -43,16 +43,18 @@ FILES = {
     "main/sp ace.md": "spaced ![s](s p.png)\n",
     "main/é.md": "accent\n",
     "main/k.csv": "a,b\n1,2\n",
+    "main/tabs.md": "```\n\tone\né\ttwo\t\tx\n```\n\n`a\tb` $x\ty$\n\nab\tcd\n---\t---\na\tb\n\n-\tc\n\n\t\td",
+    "main/tabs.tsv": "a\tb\n1\t2\n",
     "main/bad.json": "{",
 }
 PATHS = """a.md a.md b.md sub/b.md ./sub/b.md sub/./b.md sub/../a.md sub/deep/c.md
     deep/c.md ../a.md ../sub/b.md ../../other/d.md ../other/d.md t.txt crlf.txt empty.md
-    nl.txt e.rst f.org g.html h.tex é.md k.csv bad.json none.md sub sub/ a.md/ a.md/. .
+    nl.txt tabs.md tabs.md tabs.tsv e.rst f.org g.html h.tex é.md k.csv bad.json none.md sub sub/ a.md/ a.md/. .
     http://x/y.md file:a.md c:x raw.bin doc.md ~/a.md *.md""".split() + ["", "sp ace.md"]
 NUMBERS = """1 2 3 07 0 -1 -2 5 99 x 1.0 0x2 +1 000000001 999999999 -999999999 1234567890
     9223372036854775807""".split() + ["", " 1"]
 FORMATS = """markdown org gfm html native json nope markdown-smart markdown+nope
-    commonmark_x rst csv docx""".split() + [""]
+    commonmark_x rst csv man t2t tsv docx""".split() + [""]
 CODE = "startLine endLine start-line end-line dedent startFrom raw format".split()
 DIV = "format shift-heading-level-by startLine raw".split()
 
@@ -106,7 +108,7 @@ def run(r, top, text, builtin, cwd, name, fmt):
     args = [] if builtin else ["-L", os.path.join(checkout, "panclude.lua")]
     if builtin:
         env["LIBPANDOC_TEST_FILTERS"] = json.dumps([{"type": "panclude", "roots": [top]}])
-    args += ["-f", fmt, "-s", "-t", "native", f"--log={log}"] + ([] if name == "-" else [name])
+    args += ["-f", fmt, "-s", "-t", "native", f"--log={log}", f"--tab-stop={[2, 4, 8][len(text) % 3]}"] + ([] if name == "-" else [name])
     p = subprocess.run([command, *args], cwd=f"{top}/{cwd}", env=env, timeout=60, capture_output=True,
                        input=text.encode() if name == "-" else b"")
     messages = []
