@@ -25,10 +25,11 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 const panclude = process.env.PANCLUDE;
 const command = process.env.LIBPANDOC_COMMAND;
-const wasm = process.env.LIBPANDOC_WASM ?? new URL("../dist/wasm/libpandoc.wasm", import.meta.url).pathname;
+const wasm = process.env.LIBPANDOC_WASM ?? fileURLToPath(new URL("../dist/wasm/libpandoc.wasm", import.meta.url));
 const casesDir = panclude && join(panclude, "tests", "cases");
 const logs = mkdtempSync(join(tmpdir(), "libpandoc-panclude-"));
 after(() => rmSync(logs, { recursive: true, force: true }));
@@ -40,8 +41,10 @@ const driver = `
   import { load } from ${JSON.stringify(new URL("../wasm/node.mjs", import.meta.url).href)};
   const [wasm, logs, ...args] = process.argv.slice(1);
   const cwd = process.cwd();
-  const pandoc = await load(wasm, { preopens: { [cwd]: cwd, [logs]: logs } });
-  pandoc.chdir(cwd);
+  // (the module's names for the two: a Windows path is none)
+  const at = process.platform === "win32" ? "/case" : cwd;
+  const pandoc = await load(wasm, { preopens: { [at]: cwd, "/logs": logs } });
+  pandoc.chdir(at);
   if (args[0] === "--convert") {
     const [status, output, kind, message, log] = pandoc.abi.convert(args[1], readFileSync(0));
     writeFileSync(args[2], log);
@@ -109,7 +112,7 @@ function run(c, name) {
     args = c.args.flatMap((a) => (!a.includes("{panclude}") ? [a] : c.roots !== null ? [] : ["--filter=panclude"]));
     if (c.roots !== null) env.LIBPANDOC_TEST_FILTERS = JSON.stringify([{ type: "panclude", roots: lines(c.roots) }]);
     else if (!step) args.unshift("--filter=panclude");
-    args.push("-s", "-t", "native", `--log=${logFile}`);
+    args.push("-s", "-t", "native", `--log=${command ? logFile : `/logs/${name}.json`}`);
   }
   const r = pandoc(args, { cwd: c.dir, input: c.stdin ?? "", env });
   return { ...r, warnings: warnings(read(logFile)) };

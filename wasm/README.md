@@ -130,7 +130,9 @@ PYODIDE=... PANIR_WHEEL=... node wasm/test-pyodide.mjs   # Python filters in Pyo
   conversion is sandboxed or doesn't say (options given beside win), or
   call `convert` and the rest: nested calls into the same instance, to
   any depth (tested to 20). `wasm/node.mjs` runs it with `node:wasi`
-  (real directories preopened), `wasm/browser.mjs` with
+  (real directories preopened; on Windows, where `node:wasi` can't list a
+  directory, the host does, and a path of the module's with a `\`, which
+  no file's name has there, names nothing), `wasm/browser.mjs` with
   `@bjorn3/browser_wasi_shim` (`/tmp` in memory, or any directories given;
   run it in a Worker). Calls are synchronous, one at a time per instance;
   a filter may call the same instance again (nested, not concurrent).

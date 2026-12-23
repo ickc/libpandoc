@@ -609,7 +609,10 @@ locate env ctx path = do
   dir <- resolved (takeDirectory written)
   let name | isAbsolute p || ctxDir ctx `elem` [".", ""] = p
            | otherwise = ctxDir ctx </> p
-  pure (Located name file dir)
+      -- in messages with '/' on every system, as the Lua filter has it
+      shown | pathSeparator == '\\' = map (\c -> if c == '\\' then '/' else c) name
+            | otherwise = name
+  pure (Located shown file dir)
   where
     inside q = any (`within` q) (envRoots env)
     resolved q = liftIO (try (resolve q)) >>= \case
