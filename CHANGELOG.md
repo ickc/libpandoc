@@ -7,6 +7,11 @@ names the pandoc it embeds.
 
 ## Unreleased
 
+- `wasm/node.mjs` works on Windows: `node:wasi` can't list a directory
+  there, so pandoc could not remove the temporary one of a call, and the call
+  failed. A `\` in a path of the module's names nothing (`node:wasi` took it
+  for a separator, past the include step's roots).
+- The include step's warnings name an included file with `/` on Windows too.
 - The include step makes the tabs of an included document spaces, as
   pandoc makes the main document's (`"tab-stop"`, unless
   `"preserve-tabs"`). A file included as code keeps its own.
