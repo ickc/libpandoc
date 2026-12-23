@@ -5,6 +5,12 @@ The versions here are the C interface's (`LIBPANDOC_ABI_VERSION`,
 changes what something means. The package has a version of its own, and
 names the pandoc it embeds.
 
+## Unreleased
+
+- The include step makes the tabs of an included document spaces, as
+  pandoc makes the main document's (`"tab-stop"`, unless
+  `"preserve-tabs"`). A file included as code keeps its own.
+
 ## 1.20 (package 0.1.0, 2026-12-22)
 
 The first release. The minor versions below were `main`'s before it, never

@@ -80,6 +80,7 @@ import Text.Pandoc.Logging (LogMessage (ScriptingWarning))
 import Text.Pandoc.MediaBag (mediaDirectory)
 import Text.Pandoc.Options (ReaderOptions (..))
 import Text.Pandoc.Readers (Reader (..), getReader)
+import Text.Pandoc.Shared (tabFilter)
 import qualified Text.Pandoc.UTF8 as UTF8
 import Text.Pandoc.Walk (query, walk)
 
@@ -93,6 +94,8 @@ data Config = Config
     -- ^ the main reader, with its extensions (@commonmark_x-smart@)
   , cfgReader   :: ReaderOptions
     -- ^ the main reader's options
+  , cfgKeepTabs :: Bool
+    -- ^ whether the main document's tabs are kept (@preserve-tabs@)
   , cfgRead     :: T.Text -> IO (Maybe (ReaderOptions -> T.Text -> IO (Maybe Pandoc)))
     -- ^ the reader of a format that isn't pandoc's own (one the caller
     -- registered), by its name: it reads the text alone, no file
@@ -204,6 +207,7 @@ data Env = Env
   { envRoots  :: [FilePath]     -- ^ absolute, links resolved
   , envFormat :: T.Text
   , envReader :: ReaderOptions
+  , envTabs   :: Int          -- ^ the tab stop; 0: tabs are kept
   , envRead   :: T.Text -> IO (Maybe (ReaderOptions -> T.Text -> IO (Maybe Pandoc)))
   , envFiles  :: IORef Files
   }
@@ -245,7 +249,8 @@ panclude cfg doc = do
     Just rs -> mapM root rs
   -- (this call's own: what it reads is kept until it returns, no longer)
   files <- liftIO (newIORef Map.empty)
-  let env = Env roots (cfgFormat cfg) (cfgReader cfg) (cfgRead cfg) files
+  let tabs = if cfgKeepTabs cfg then 0 else readerTabStop (cfgReader cfg)
+      env = Env roots (cfgFormat cfg) (cfgReader cfg) tabs (cfgRead cfg) files
   if hasIncludes doc then expand env ctx doc else pure doc
 
 -- | A root given: absolute, links resolved; one that isn't a directory is
@@ -634,7 +639,7 @@ fileText env file = either throwError pure . entryText =<< fileEntry env file
 -- | The document read from its text as a format, read once in a
 -- conversion, as the text is. Nothing when pandoc can't read it.
 fileDocument :: (PandocMonad m, MonadIO m) => Env -> Located -> T.Text -> T.Text -> m (Maybe Parsed)
-fileDocument env file fmt text = do
+fileDocument env file fmt tabbed = do
   entry <- fileEntry env file
   case Map.lookup fmt (entryDocuments entry) of
     Just parsed -> pure parsed
@@ -647,6 +652,15 @@ fileDocument env file fmt text = do
       liftIO $ modifyIORef' (envFiles env) $ flip Map.adjust (real file) $ \e ->
         e { entryDocuments = Map.insert fmt parsed (entryDocuments e) }
       pure parsed
+  where
+    -- its tabs made spaces as pandoc makes the main document's, but for the
+    -- formats in which they have a meaning (without the last line ending
+    -- that tabFilter adds)
+    text | envTabs env < 1 || name `elem` ["t2t", "man", "tsv"] = tabbed
+         | otherwise = T.intercalate "\n" . map spaced $ T.splitOn "\n" tabbed
+    spaced line | T.any (== '\t') line = T.dropEnd 1 (tabFilter (envTabs env) line)
+                | otherwise = line
+    name = T.takeWhile (`notElem` ("+-" :: String)) (fromMaybe fmt (T.stripPrefix "pandoc:" fmt))
 
 -- | A file's text: UTF-8 checked, a byte order mark dropped, line endings
 -- as @\\n@. The reason when it can't be had: a few fixed phrases, never
