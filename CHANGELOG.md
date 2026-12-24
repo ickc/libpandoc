@@ -5,7 +5,9 @@ The versions here are the C interface's (`LIBPANDOC_ABI_VERSION`,
 changes what something means. The package has a version of its own, and
 names the pandoc it embeds.
 
-## Unreleased
+## 1.20 (package 0.1.1, 2026-12-24)
+
+Fixes; the interface is as in 0.1.0.
 
 - `wasm/node.mjs` works on Windows: `node:wasi` can't list a directory
   there, so pandoc could not remove the temporary one of a call, and the call

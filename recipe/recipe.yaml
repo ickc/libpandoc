@@ -4,7 +4,7 @@
 #   (set -a; . ./pins.env; export PANDOC_API_VERSION=$(scripts/api-version.sh dist)
 #    rattler-build build -r recipe -c https://prefix.dev/pandoc-forge/dev -c conda-forge)
 context:
-  version: "0.1.0"
+  version: "0.1.1"
   pandoc_version: ${{ env.get("PANDOC_VERSION") }}
   api_version: ${{ env.get("PANDOC_API_VERSION") }}
   build_number: 0

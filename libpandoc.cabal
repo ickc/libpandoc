@@ -1,6 +1,6 @@
 cabal-version:      3.0
 name:               libpandoc
-version:            0.1.0
+version:            0.1.1
 synopsis:           pandoc as a C library
 description:
   A shared library exposing pandoc through a small C ABI: conversions with

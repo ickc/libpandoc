@@ -415,7 +415,7 @@ Each release has a `SHA256SUMS` covering its assets, and every asset (and
 this repository's CI workflow, naming the commit and the run that built it.
 
 ```sh
-gh release download v0.1.0 -R ickc/libpandoc -p 'libpandoc-linux-64.tar.gz' -p SHA256SUMS
+gh release download v0.1.1 -R ickc/libpandoc -p 'libpandoc-linux-64.tar.gz' -p SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 gh attestation verify libpandoc-linux-64.tar.gz -R ickc/libpandoc
 ```
