@@ -5,6 +5,12 @@ The versions here are the C interface's (`LIBPANDOC_ABI_VERSION`,
 changes what something means. The package has a version of its own, and
 names the pandoc it embeds.
 
+## Unreleased
+
+- A bundler for browsers takes `wasm/wasm-filter.mjs` as it is: the
+  `node-dir.mjs` it imports in Node imports no `node:` module (it asks the
+  process for them), so no bundler's setting has to leave it out.
+
 ## 1.20 (package 0.1.1, 2026-12-24)
 
 Fixes; the interface is as in 0.1.0.

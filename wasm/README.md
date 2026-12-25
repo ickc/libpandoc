@@ -134,7 +134,10 @@ PYODIDE=... PANIR_WHEEL=... node wasm/test-pyodide.mjs   # Python filters in Pyo
   directory, the host does, and a path of the module's with a `\`, which
   no file's name has there, names nothing), `wasm/browser.mjs` with
   `@bjorn3/browser_wasi_shim` (`/tmp` in memory, or any directories given;
-  run it in a Worker). Calls are synchronous, one at a time per instance;
+  run it in a Worker). A browser's bundler takes `browser.mjs` and
+  `wasm-filter.mjs` as they are: nothing they import imports a `node:`
+  module (`node-dir.mjs`, which wasm-filter.mjs imports in Node, asks
+  the process for Node's). Calls are synchronous, one at a time per instance;
   a filter may call the same instance again (nested, not concurrent).
 - **Consecutive filters:** pandoc hands a JS filter the whole document as
   its JSON and reads back the one it returns: an exchange. **Consecutive

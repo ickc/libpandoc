@@ -12,6 +12,14 @@ import { load, PandocError } from "./node.mjs";
 import { hostPreopens } from "./node-dir.mjs";
 import { parseMemory, wasmFilter } from "./wasm-filter.mjs";
 
+// (a bundler for browsers follows every import, a dynamic one too)
+test("the files a page's bundle holds import nothing of Node's", () => {
+  for (const file of ["core.mjs", "browser.mjs", "wasm-filter.mjs", "node-dir.mjs", "emscripten-fs.mjs", "pyodide.mjs"]) {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /^\s*(import|export)\b[^\n]*["']node:|\bimport\(\s*["']node:/m, file);
+  }
+});
+
 const path = process.env.LIBPANDOC_WASM ?? new URL("../dist/wasm/libpandoc.wasm", import.meta.url).pathname;
 const dir = process.env.WASM_FILTERS;
 if (!dir) throw new Error("WASM_FILTERS: a directory of the example wasm filters");
