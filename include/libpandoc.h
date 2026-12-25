@@ -349,7 +349,8 @@ LIBPANDOC_API int pandoc_abi_version(void);
  * "input-name": "FILE" (libpandoc's): the file the input given stands for,
  * for a caller that has read or made it itself. Lua filters find it in
  * PANDOC_STATE.input_files (otherwise "-", as for pandoc's standard
- * input), and the include step takes it for the main document: relative
+ * input), filters find it in the variable "sourcefile" too ("-" without
+ * it), and the include step takes it for the main document: relative
  * paths start at its directory, its default root is that directory, and
  * its messages name it. Nothing is read by that name, which need not exist,
  * so untrusted options may give it. Any value but a string that isn't empty is
@@ -431,7 +432,14 @@ LIBPANDOC_API pandoc_result *pandoc_convert_args(int argc, const char *const *ar
  *              text), ...; not the syntax definitions. In
  *              PANDOC_WRITER_OPTIONS without "variables" when the whole would
  *              be longer than 32,000 bytes (an environment variable's limit,
- *              on Windows);
+ *              on Windows). The variables "sourcefile" and "outputfile" name
+ *              what the caller does, not pandoc_convert's temporary files:
+ *              "-" for the input given (or its "input-name"), "-" for
+ *              output that is returned. A JSON filter's and a Lua filter's
+ *              too, and Lua's PANDOC_STATE.output_file is then nil ("-" if
+ *              the options say so). A template's $sourcefile$, and custom
+ *              readers and writers, still name the file holding the input
+ *              given (README);
  *            "sandbox": true when pandoc's sandbox is on for the conversion,
  *              however it was set: "sandbox": true or
  *              "untrusted" in the options, --sandbox, a defaults file; else

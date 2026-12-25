@@ -96,12 +96,13 @@ import Text.Pandoc.Data (readDataFile)
 import Text.Pandoc.Citeproc (processCitations)
 import Text.Pandoc.Class (FileInfo (..), PandocIO, PandocMonad, addToFileTree,
                           findFileWithDataFallback, getCurrentTime,
-                          getInputFiles, getLog, insertInFileTree, readFileStrict,
+                          getInputFiles, getLog, getOutputFile, setOutputFile, insertInFileTree, readFileStrict,
                           runIO, runIOorExplode,
                           runPure, sandbox, sandboxWithFileTree, setInputFiles,
                           setResourcePath,
                           setUserDataDir, setVerbosity)
-import Text.Pandoc.Options (ReaderOptions (..), def)
+import Text.Pandoc.Options (ReaderOptions (..), WriterOptions (..), def)
+import Text.Pandoc.Writers.Shared (defField)
 import Text.Pandoc.Readers (Reader (..), getReader)
 import Text.Pandoc.Shared (tabFilter)
 import Text.Pandoc.Sources (sourcesToText, toSources)
@@ -323,11 +324,15 @@ withoutCitations opts = case writerFormat of
 -- those its entries name, 'Panclude.filterEntries'). @stdinFile@: the file
 -- holding pandoc_convert's input, which is standard input to the step and
 -- to Lua filters, or the file the options say it is (@inName@: 'inputName').
+-- @returned@: the file holding the output to be returned, and the
+-- output-file the options named for that (none, or @-@). Filters are told
+-- neither file: the names the caller knows them by.
 withHooks :: [MVar ()] -> [(FilePath, B.ByteString)] -> Maybe FilePath
           -> (Maybe [FilePath], [[FilePath]])
-          -> Ptr () -> Int -> Opt -> Maybe FilePath -> ScriptingEngine -> ScriptingEngine
-withHooks cs given inName (hostRoots, named) filters n opts stdinFile engine =
-  engine { engineApplyFilter = \env args -> apply env (map told args)
+          -> Ptr () -> Int -> Opt -> Maybe FilePath -> Maybe (FilePath, Maybe FilePath)
+          -> ScriptingEngine -> ScriptingEngine
+withHooks cs given inName (hostRoots, named) filters n opts stdinFile returned engine =
+  engine { engineApplyFilter = \env args -> apply (shownTo env) (map told args)
          , engineLoadCustom = load }
   where
     load :: (PandocMonad m, MonadIO m) => FilePath -> m (CustomComponents m)
@@ -340,6 +345,16 @@ withHooks cs given inName (hostRoots, named) filters n opts stdinFile engine =
       , Formats.setupCiteproc = CiteprocFilter `elem` optFilters opts
       , Formats.setupSource = \f -> if Just f == stdinFile then fromMaybe "-" inName else f
       }
+    -- the writer's options a filter is told: in the variable "sourcefile",
+    -- which pandoc fills from the input files, the input's name in place of
+    -- the file holding it. The writer keeps its own (so a template's
+    -- $sourcefile$ names that file: README). "outputfile" is set before.
+    shownTo env = case stdinFile of
+      Nothing -> env
+      Just held ->
+        let w = envWriterOptions env
+            shown t = if t == T.pack held then T.pack (fromMaybe "-" inName) else t
+        in env { envWriterOptions = w { writerVariables = fmap shown (writerVariables w) } }
     -- the output format a filter is told: a registered one by its name
     told arg = maybe arg (T.unpack . Formats.shortName) (Formats.routed (T.pack arg))
     apply :: (PandocMonad m, MonadIO m)
@@ -364,7 +379,7 @@ withHooks cs given inName (hostRoots, named) filters n opts stdinFile engine =
       | path == Panclude.entryPath = include bare env doc
       | Just i <- stripPrefix Panclude.entryPrefix path
       , [(k, "")] <- reads i, k >= 0, k < length named = include (Just (named !! k)) env doc
-      | otherwise = withInputName (engineApplyFilter engine env args path doc)
+      | otherwise = withOutputName (withInputName (engineApplyFilter engine env args path doc))
     -- an entry naming no roots: the main document's directory; for
     -- untrusted options the host's roots, under pandoc's sandbox none
     bare = case hostRoots of
@@ -395,6 +410,15 @@ withHooks cs given inName (hostRoots, named) filters n opts stdinFile engine =
         files <- getInputFiles
         setInputFiles [if f == held then fromMaybe "-" inName else f | f <- files]
         run <* setInputFiles files
+    -- PANDOC_STATE.output_file likewise: nil for output that is returned, as
+    -- for pandoc's standard output ("-" if the options say so)
+    withOutputName :: PandocMonad m => m a -> m a
+    withOutputName run = case returned of
+      Nothing -> run
+      Just (held, asked) -> do
+        file <- getOutputFile
+        when (file == Just held) $ setOutputFile asked
+        run <* setOutputFile file
 
 -- | Run a JSON filter as pandoc's own Text.Pandoc.Filter.JSON does (the
 -- interpreter by file extension, the same environment), and also tell it
@@ -814,7 +838,7 @@ hsMain argc argv fPtr fLen filters nFilters = handleAll (const (pure 1)) $ do
               cs <- cancelScope Nothing
               whileNotCancelled cs $
                 convertWithOpts (withHooks cs [] Nothing (Nothing, named) filters (fromIntegral nFilters)
-                                           opts Nothing engine)
+                                           opts Nothing Nothing engine)
                   . routeFilters =<< Formats.route opts
     -- pandoc-cli's, for what pandoc_main does: no server, pandoc lua but
     -- in the wasm build
@@ -907,7 +931,8 @@ renderFormat (Format.FlavoredFormat name diff) =
 -- | Run a conversion as the pandoc CLI would, but with @input@ (if given) as
 -- stdin and stdout captured, filters routed through the engine
 -- ('routeFilters'), and the Lua engine adapted by @engineWith@ (told the
--- file that holds the input given, which is standard input). With
+-- file that holds the input given, which is standard input, and the one for
+-- the output to return). With
 -- @noUserData@ (untrusted options), the user data directory is an empty
 -- one: templates and their partials, abbreviations, reference documents,
 -- translations, CSL styles come from pandoc's own data. (Not those in
@@ -915,8 +940,9 @@ renderFormat (Format.FlavoredFormat name diff) =
 -- through the process's environment: the template, its partials,
 -- dzslides' template, the abbreviations. Only the environment says where
 -- they are, which other threads read: the header.)
-convert :: (Opt -> Maybe FilePath -> ScriptingEngine -> ScriptingEngine) -> Bool -> Opt
-        -> Maybe B.ByteString -> IO Result
+convert :: (Opt -> Maybe FilePath -> Maybe (FilePath, Maybe FilePath)
+            -> ScriptingEngine -> ScriptingEngine)
+        -> Bool -> Opt -> Maybe B.ByteString -> IO Result
 convert engineWith noUserData opts input = withTempDirectory $ \tmp -> do
   let stdinFile = tmp </> "stdin"
       -- an extension, so that zip output (chunkedhtml) is written as bytes
@@ -944,6 +970,9 @@ convert engineWith noUserData opts input = withTempDirectory $ \tmp -> do
   let opts' = opts
         { optInputFiles = inputFiles
         , optOutputFile = if toStdout then Just stdoutFile else optOutputFile opts
+          -- or pandoc would name that file in the variable
+        , optVariables = (if toStdout then defField "outputfile" ("-" :: T.Text) else id)
+            (optVariables opts)
         , optDataDir = if noUserData then Just noData else optDataDir opts
         , optLogFile = Just logFile
           -- messages are returned in the log rather than printed on stderr
@@ -963,7 +992,8 @@ convert engineWith noUserData opts input = withTempDirectory $ \tmp -> do
             Nothing | toStdout -> Just "html"
             t -> t
         }
-  engine <- engineWith opts' (stdinFile <$ input) <$> getEngine
+  let returned = if toStdout then Just (stdoutFile, optOutputFile opts) else Nothing
+  engine <- engineWith opts' (stdinFile <$ input) returned <$> getEngine
   done <- trySync (convertWithOpts engine . routeFilters =<< Formats.route opts')
   -- the log, also of a conversion that failed after writing it (as
   -- --fail-if-warnings does, its warnings being the reason); but not the

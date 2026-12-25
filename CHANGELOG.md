@@ -7,6 +7,19 @@ names the pandoc it embeds.
 
 ## Unreleased
 
+- Filters are told your names for the input and the output, not those of
+  libpandoc's temporary files. In a filter of any kind (Lua, JSON,
+  callback, JavaScript, wasm) the variables `sourcefile` and `outputfile`
+  are as under the `pandoc` command: input given to `pandoc_convert` is
+  `-`, or its `"input-name"`, and output that is returned is `-`. A Lua
+  filter's `PANDOC_STATE.output_file` is then nil (`-` if the options say
+  `"output-file": "-"`), so a filter that wrote files beside the temporary
+  output now sees that there is no output file.
+- A template's `$outputfile$` is `-` for output that is returned, no longer
+  a temporary file. Its `$sourcefile$` for input given is still the
+  temporary file (README, "Filters in the caller's language": pandoc
+  appends the files it reads), as are custom Lua readers' and writers'
+  names.
 - A bundler for browsers takes `wasm/wasm-filter.mjs` as it is: the
   `node-dir.mjs` it imports in Node imports no `node:` module (it asks the
   process for them), so no bundler's setting has to leave it out.
