@@ -14,9 +14,19 @@
 // "does not exist". Nothing is written. (Not if someone else changes the
 // directory meanwhile: a link swapped between the check and the read.)
 
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Fd, File, OpenFile, wasi } from "@bjorn3/browser_wasi_shim";
+
+// Node's own modules, asked of the process rather than imported: a bundler
+// for browsers follows wasm-filter.mjs's import of this file, and would stop
+// at an import of "node:fs". (In a page they are undefined: nothing here is
+// called there.)
+const node = (name) => globalThis.process?.getBuiltinModule?.(name) ?? {};
+const { lstatSync, readdirSync, readFileSync, realpathSync, statSync } = node("node:fs");
+const { isAbsolute, join, relative, resolve, sep } = node("node:path");
+
+// WASI's lookupflags::symlink_follow. (browser_wasi_shim 0.4.2 names no
+// such constant: wasi.LOOKUPFLAGS_SYMLINK_FOLLOW is undefined.)
+const SYMLINK_FOLLOW = 1;
 
 const ERRNO = { ENOENT: wasi.ERRNO_NOENT, ENOTDIR: wasi.ERRNO_NOTDIR, EACCES: wasi.ERRNO_ACCES,
   ELOOP: wasi.ERRNO_LOOP, EISDIR: wasi.ERRNO_ISDIR, ENAMETOOLONG: wasi.ERRNO_NAMETOOLONG };
@@ -90,7 +100,7 @@ class NodeDirectory extends Fd {
     }
   }
   path_filestat_get(flags, rel) {
-    const follow = (flags & wasi.LOOKUPFLAGS_SYMLINK_FOLLOW) !== 0;
+    const follow = (flags & SYMLINK_FOLLOW) !== 0;
     const p = this.#resolve(rel, follow);
     if (typeof p === "number") return { ret: p, filestat: null };
     try {

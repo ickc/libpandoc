@@ -332,6 +332,22 @@ module can't know which directories its host opened to it, so a host
 running a conversion in its directory sandbox tells the filters it runs
 outside the module `true` itself.
 
+The names filters are told are the caller's, not those of the temporary files
+`pandoc_convert` holds input and output in: the variables `sourcefile` and
+`outputfile` (in the writer's options) and Lua's
+`PANDOC_STATE.input_files` and `output_file` are as under the `pandoc`
+command, `-` for the input given (or its `"input-name"`), `-` for output
+that is returned (`output_file`: nil, unless the options say `"-"`).
+
+**Known limit:** in a template, `$sourcefile$` for the input given is still
+the temporary file's path. pandoc appends the files it reads to that
+variable (after any value of the caller's), and libpandoc reads the input
+from that file. (`$outputfile$` is right.) The same path is still told to
+a custom Lua reader or writer (`PANDOC_STATE`, its variables) and to a
+registered format's writer (its `"writer-options"`): those are the
+reader's and writer's own options, not a filter's. A caller whose template
+shows the source gives the file itself (`"input-files"`).
+
 ```c
 static int shout(void *data, const char *doc, size_t len,
                  const char *context, size_t context_len, pandoc_buffer *out)

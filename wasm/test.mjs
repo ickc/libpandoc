@@ -635,6 +635,63 @@ test("panclude: inside its roots only, also past a link to a directory outside (
   }
 });
 
+// (test/names.c has the same natively, with a JSON filter)
+test("filters and templates are told the caller's names, never a temporary file", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "libpandoc-names-"));
+  try {
+    writeFileSync(join(dir, "a.md"), "a\n");
+    writeFileSync(join(dir, "state.lua"), `function Pandoc(d)
+  local v = PANDOC_WRITER_OPTIONS.variables
+  local names = {}
+  for i, y in ipairs(v.sourcefile) do names[i] = tostring(y) end
+  d.blocks = {pandoc.Plain(pandoc.Str(table.concat(names, ',') .. ' ' .. tostring(v.outputfile)
+    .. ' ' .. tostring(PANDOC_STATE.output_file) .. ' ' .. table.concat(PANDOC_STATE.input_files, ',')))}
+  return d
+end
+`);
+    writeFileSync(join(dir, "t.tpl"), "$for(sourcefile)$$sourcefile$$sep$,$endfor$ $outputfile$\n");
+    const p = await load(pandoc.module, { preopens: { "/work": dir } });
+    p.chdir("/work");
+    const filters = [{ type: "callback", index: 0 }, { type: "callback", index: 1 }, "state.lua"];
+    // the options, the input; sourcefile, outputfile, Lua's output_file and input_files
+    const cases = [
+      [{}, "x", ["-"], "-", "nil", "-"],
+      [{ "input-name": "posts/a.md" }, "x", ["posts/a.md"], "-", "nil", "posts/a.md"],
+      [{ "input-files": ["a.md"] }, null, ["a.md"], "-", "nil", "a.md"],
+      [{ "input-files": ["a.md", "-"] }, "x", ["a.md", "-"], "-", "nil", "a.md,-"],
+      [{ "input-files": ["a.md", "-"], "input-name": "p.md" }, "x", ["a.md", "p.md"], "-", "nil", "a.md,p.md"],
+      [{ "output-file": "out.txt" }, "x", ["-"], "out.txt", "out.txt", "-"],
+      [{ "output-file": "-" }, "x", ["-"], "-", "-", "-"],
+      [{ "input-files": ["a.md"], variables: { sourcefile: "mine", outputfile: "theirs" } }, null,
+       ["mine", "a.md"], "theirs", "nil", "a.md"],
+    ];
+    for (const [options, input, sourcefile, outputfile, outputFile, inputFiles] of cases) {
+      const what = JSON.stringify(options);
+      const told = [];
+      // a plain function, and one on bytes: what a wasm filter is given
+      const plain = (doc, ctx) => (told.push(JSON.stringify(ctx)), doc);
+      const bytes = (doc, ctx) => (told.push(new TextDecoder().decode(ctx)), doc);
+      bytes.bytes = true;
+      let out = p.convertWithFilters({ to: "plain", wrap: "none", ...options, filters }, input, [plain, bytes]);
+      if (options["output-file"] && options["output-file"] !== "-") {
+        out = readFileSync(join(dir, options["output-file"]), "utf8");
+      }
+      assert.equal(out.trimEnd(), [sourcefile.join(), outputfile, outputFile, inputFiles].join(" "), what);
+      assert.equal(told.length, 2);
+      for (const context of told) {
+        assert.doesNotMatch(context, /stdout\.out|\/stdin/, what);
+        const { variables } = JSON.parse(context)["writer-options"];
+        assert.deepEqual([variables.sourcefile, variables.outputfile], [sourcefile, outputfile], what);
+      }
+    }
+    // the writer's own: the input files', and no output file's
+    assert.equal(p.convert({ "input-files": ["a.md"], standalone: true, template: "t.tpl" }), "a.md -\n");
+    p.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("panclude in browser.mjs's in-memory /tmp: its roots as the module names them (1.15)", async () => {
   const p = await loadInMemory(pandoc.module, { files: { "/tmp/part.md": "hello *from the part*\n" } });
   const doc = '```{include="/tmp/part.md"}\nPLACEHOLDER\n```\n';
