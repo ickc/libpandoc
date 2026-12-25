@@ -342,11 +342,11 @@ that is returned (`output_file`: nil, unless the options say `"-"`).
 **Known limit:** in a template, `$sourcefile$` for the input given is still
 the temporary file's path. pandoc appends the files it reads to that
 variable (after any value of the caller's), and libpandoc reads the input
-from that file; `$outputfile$` is right. So are a custom Lua reader's or
-writer's `PANDOC_STATE` and variables, and a registered format's writer's
-`"writer-options"`: they are the reader's and writer's own, not a
-filter's. A caller whose template shows the source names its files
-(`"input-files"`).
+from that file. (`$outputfile$` is right.) The same path is still told to
+a custom Lua reader or writer (`PANDOC_STATE`, its variables) and to a
+registered format's writer (its `"writer-options"`): those are the
+reader's and writer's own options, not a filter's. A caller whose template
+shows the source gives the file itself (`"input-files"`).
 
 ```c
 static int shout(void *data, const char *doc, size_t len,
