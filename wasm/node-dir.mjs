@@ -24,6 +24,10 @@ const node = (name) => globalThis.process?.getBuiltinModule?.(name) ?? {};
 const { lstatSync, readdirSync, readFileSync, realpathSync, statSync } = node("node:fs");
 const { isAbsolute, join, relative, resolve, sep } = node("node:path");
 
+// WASI's lookupflags::symlink_follow. (browser_wasi_shim 0.4.2 names no
+// such constant: wasi.LOOKUPFLAGS_SYMLINK_FOLLOW is undefined.)
+const SYMLINK_FOLLOW = 1;
+
 const ERRNO = { ENOENT: wasi.ERRNO_NOENT, ENOTDIR: wasi.ERRNO_NOTDIR, EACCES: wasi.ERRNO_ACCES,
   ELOOP: wasi.ERRNO_LOOP, EISDIR: wasi.ERRNO_ISDIR, ENAMETOOLONG: wasi.ERRNO_NAMETOOLONG };
 const errno = (e) => ERRNO[e?.code] ?? wasi.ERRNO_IO;
@@ -96,7 +100,7 @@ class NodeDirectory extends Fd {
     }
   }
   path_filestat_get(flags, rel) {
-    const follow = (flags & wasi.LOOKUPFLAGS_SYMLINK_FOLLOW) !== 0;
+    const follow = (flags & SYMLINK_FOLLOW) !== 0;
     const p = this.#resolve(rel, follow);
     if (typeof p === "number") return { ret: p, filestat: null };
     try {

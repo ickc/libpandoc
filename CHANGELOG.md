@@ -10,6 +10,9 @@ names the pandoc it embeds.
 - A bundler for browsers takes `wasm/wasm-filter.mjs` as it is: the
   `node-dir.mjs` it imports in Node imports no `node:` module (it asks the
   process for them), so no bundler's setting has to leave it out.
+- A wasm filter (`wasm/node-dir.mjs`), and pandoc in Pyodide
+  (`wasm/emscripten-fs.mjs`), asking for what a symbolic link leads to are
+  given that, not the link.
 
 ## 1.20 (package 0.1.1, 2026-12-24)
 

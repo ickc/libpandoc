@@ -7,9 +7,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
-import { File, PreopenDirectory } from "@bjorn3/browser_wasi_shim";
+import { File, PreopenDirectory, wasi } from "@bjorn3/browser_wasi_shim";
 import { load, PandocError } from "./node.mjs";
-import { hostPreopens } from "./node-dir.mjs";
+import { hostPreopens, nodeDirectory } from "./node-dir.mjs";
 import { parseMemory, wasmFilter } from "./wasm-filter.mjs";
 
 // (a bundler for browsers follows every import, a dynamic one too)
@@ -228,6 +228,33 @@ test("LIBPANDOC_WASM_DIRS: a missing directory, or a file, is an error naming it
   await inTree("part.txt", ({ run }) => {
     assert.throws(() => run("part.txt"), /LIBPANDOC_WASM_DIRS: part.txt is not a directory/);
   });
+});
+
+test("node-dir: a stat that follows gives the file's type, one that doesn't the link's", () => {
+  const top = mkdtempSync(join(tmpdir(), "libpandoc-stat-"));
+  try {
+    const dir = join(top, "dir");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "file"), "12345");
+    writeFileSync(join(top, "outside"), "x");
+    symlinkSync("file", join(dir, "link"));
+    symlinkSync(join("..", "outside"), join(dir, "out"));
+    symlinkSync("nonesuch", join(dir, "dangling"));
+    const d = nodeDirectory(dir);
+    // (1: WASI's symlink_follow)
+    const stat = (flags, name) => {
+      const { ret, filestat } = d.path_filestat_get(flags, name);
+      return ret || filestat.filetype;
+    };
+    assert.equal(stat(1, "link"), wasi.FILETYPE_REGULAR_FILE);
+    assert.equal(stat(0, "link"), wasi.FILETYPE_SYMBOLIC_LINK);
+    assert.equal(stat(1, "out"), wasi.ERRNO_PERM);
+    assert.equal(stat(0, "out"), wasi.FILETYPE_SYMBOLIC_LINK);
+    assert.equal(stat(1, "dangling"), wasi.ERRNO_NOENT);
+    assert.equal(stat(0, "dangling"), wasi.FILETYPE_SYMBOLIC_LINK);
+  } finally {
+    rmSync(top, { recursive: true, force: true });
+  }
 });
 
 test("preopens given, also [], replace LIBPANDOC_WASM_DIRS", async () => {

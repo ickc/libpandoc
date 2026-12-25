@@ -10,6 +10,10 @@
 
 import { Fd, wasi } from "@bjorn3/browser_wasi_shim";
 
+// WASI's lookupflags::symlink_follow. (browser_wasi_shim 0.4.2 names no
+// such constant: wasi.LOOKUPFLAGS_SYMLINK_FOLLOW is undefined.)
+const SYMLINK_FOLLOW = 1;
+
 // a path relative to a directory, "." and ".." resolved; null if it leaves it
 function join(dir, rel) {
   const parts = dir.split("/").filter(Boolean);
@@ -166,7 +170,7 @@ class EmscriptenDirectory extends Fd {
     const p = this.#resolve(rel);
     if (p === null) return { ret: wasi.ERRNO_PERM, filestat: null };
     try {
-      const follow = (flags & wasi.LOOKUPFLAGS_SYMLINK_FOLLOW) !== 0;
+      const follow = (flags & SYMLINK_FOLLOW) !== 0;
       return { ret: 0, filestat: filestat(this.FS, follow ? this.FS.stat(p) : this.FS.lstat(p)) };
     } catch (e) {
       return { ret: errno(e), filestat: null };

@@ -5,6 +5,9 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, join } from "node:path";
+import assert from "node:assert/strict";
+import { wasi } from "@bjorn3/browser_wasi_shim";
+import { emscriptenDirectory } from "./emscripten-fs.mjs";
 import { load } from "./node.mjs";
 
 const require = createRequire(join(process.env.PYODIDE, "package.json"));
@@ -14,6 +17,15 @@ const path = process.env.LIBPANDOC_WASM ?? new URL("../dist/wasm/libpandoc.wasm"
 let t = performance.now();
 const [pandoc, py] = await Promise.all([load(path), loadPyodide()]);
 console.log(`libpandoc.wasm and Pyodide ${py.version} loaded in ${(performance.now() - t).toFixed(0)} ms`);
+
+// emscripten-fs.mjs: a stat that follows gives the file's type, one that
+// doesn't the link's (1: WASI's symlink_follow)
+py.FS.mkdir("/tmp/stat");
+py.FS.writeFile("/tmp/stat/file", "12345");
+py.FS.symlink("file", "/tmp/stat/link");
+const statDir = emscriptenDirectory(py.FS, "/tmp/stat");
+assert.equal(statDir.path_filestat_get(1, "link").filestat.filetype, wasi.FILETYPE_REGULAR_FILE);
+assert.equal(statDir.path_filestat_get(0, "link").filestat.filetype, wasi.FILETYPE_SYMBOLIC_LINK);
 
 // What a Pyodide backend of libpandoc-python would call: JSON text in and
 // out, so that nothing crosses as a proxy.
