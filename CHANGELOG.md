@@ -5,7 +5,7 @@ The versions here are the C interface's (`LIBPANDOC_ABI_VERSION`,
 changes what something means. The package has a version of its own, and
 names the pandoc it embeds.
 
-## Unreleased
+## 1.21 (not released yet)
 
 - Filters are told your names for the input and the output, not those of
   libpandoc's temporary files. In a filter of any kind (Lua, JSON,
@@ -26,6 +26,8 @@ names the pandoc it embeds.
 - A wasm filter (`wasm/node-dir.mjs`), and pandoc in Pyodide
   (`wasm/emscripten-fs.mjs`), asking for what a symbolic link leads to are
   given that, not the link.
+- The Windows archive has an import library, `lib/pandoc.lib`: a program is
+  linked without making one from `lib/pandoc.def` first.
 
 ## 1.20 (package 0.1.1, 2026-12-24)
 
