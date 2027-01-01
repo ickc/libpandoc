@@ -28,6 +28,11 @@ names the pandoc it embeds.
   `iconv`; on Windows its code pages). Untrusted options refuse the
   attribute. (Beside an `include`, an `encoding` was kept on the element; it
   is now read and removed.)
+- The include step bounds what files included before may add to a conversion:
+  20 MB in all, a notebook's images not counted. Files that each included
+  the next twice took any amount of memory and time, for an untrusted
+  document too. What is past it is left as it was, with the warning
+  `too much is included again`.
 - A wasm filter (`wasm/node-dir.mjs`), and pandoc in Pyodide
   (`wasm/emscripten-fs.mjs`), asking for what a symbolic link leads to are
   given that, not the link.
