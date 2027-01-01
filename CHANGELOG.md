@@ -5,7 +5,7 @@ The versions here are the C interface's (`LIBPANDOC_ABI_VERSION`,
 changes what something means. The package has a version of its own, and
 names the pandoc it embeds.
 
-## 1.21 (not released yet)
+## 1.21 (package 0.2.0, 2027-01-01)
 
 - Filters are told your names for the input and the output, not those of
   libpandoc's temporary files. In a filter of any kind (Lua, JSON,
