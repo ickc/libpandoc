@@ -167,7 +167,7 @@ jobs:
             case "$RUNNER_OS" in
               Linux)   cc -Wall -pthread -o dist/$t test/$t.c -Idist/include -Ldist/lib -lpandoc -Wl,-rpath,'$ORIGIN/lib' ;;
               macOS)   cc -Wall -pthread -o dist/$t test/$t.c -Idist/include -Ldist/lib -lpandoc -Wl,-rpath,@executable_path/lib ;;
-              Windows) gcc -Wall -o dist/bin/$t.exe test/$t.c -Idist/include dist/bin/pandoc.dll ;;
+              Windows) gcc -Wall -o dist/bin/$t.exe test/$t.c -Idist/include dist/lib/pandoc.lib ;;
             esac
           done
           if [[ $RUNNER_OS == Windows ]]; then

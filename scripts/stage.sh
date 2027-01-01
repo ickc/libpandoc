@@ -3,7 +3,8 @@
 #
 #   $1/include/libpandoc.h
 #   $1/lib/libpandoc.so.1          (libpandoc.1.dylib on macOS; bin/pandoc.dll
-#                                   and lib/pandoc.def on Windows)
+#                                   and lib/pandoc.lib, its import library,
+#                                   with lib/pandoc.def on Windows)
 #   $1/lib/libpandoc.so            (.dylib: a link to it, for the compiler)
 #   $1/lib/libpandoc/              (Linux, macOS: the Haskell shared libraries
 #                                   libpandoc needs; its RPATH points here)
@@ -163,7 +164,10 @@ MINGW* | MSYS* | CYGWIN*)
 	mkdir -p "$out/bin"
 	dll=$(find dist-newstyle -name 'pandoc.dll' -path '*/f/pandoc/*' | head -1)
 	cp "$dll" "$out/bin/pandoc.dll"
-	# the export list, for making an import library (MSVC: lib /def:pandoc.def)
+	# the import library, for MSVC's linker and others, by GHC's own LLVM; and
+	# the export list it is made from
 	cp libpandoc.def "$out/lib/pandoc.def"
+	"$(cygpath "$(ghc --print-libdir)")/../mingw/bin/llvm-dlltool" -m i386:x86-64 \
+		-D pandoc.dll -d libpandoc.def -l "$out/lib/pandoc.lib"
 	;;
 esac

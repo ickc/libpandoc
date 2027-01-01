@@ -112,7 +112,7 @@ extern "C" {
  * own version, and so does its document AST: pandoc_query "version" and
  * "api-version". */
 #define LIBPANDOC_ABI_VERSION_MAJOR 1
-#define LIBPANDOC_ABI_VERSION_MINOR 20
+#define LIBPANDOC_ABI_VERSION_MINOR 21
 #define LIBPANDOC_ABI_VERSION (LIBPANDOC_ABI_VERSION_MAJOR * 1000 + LIBPANDOC_ABI_VERSION_MINOR)
 
 /* libpandoc allocates it, and a later MINOR may add fields at its end: read
