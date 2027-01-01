@@ -367,6 +367,8 @@ LIBPANDOC_API int pandoc_abi_version(void);
  * an included file's reader puts in the media bag (a notebook's outputs) keep
  * their names there; and a file is read once in a conversion (one call), and
  * parsed once for each format it is read as, nothing of it kept for the next.
+ * A file is UTF-8, or what encoding="NAME" on the element says, a name the
+ * system knows (1.21; refused in untrusted options).
  * It belongs first, so that the filters after it see the files' content; it
  * runs where it is put, not moved, and filters before it see the elements as
  * the reader made them. The name is reserved: a program named panclude is not

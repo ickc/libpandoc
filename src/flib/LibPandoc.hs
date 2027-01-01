@@ -398,6 +398,8 @@ withHooks cs given inName (hostRoots, named) filters n opts stdinFile returned e
           Formats.readText f format ropts [] text) <$> Formats.find format
       , Panclude.cfgReader = envReaderOptions env
       , Panclude.cfgKeepTabs = optPreserveTabs opts
+      -- (the host's roots: untrusted options alone have them)
+      , Panclude.cfgUntrusted = isJust hostRoots
       }
     -- a Lua filter's PANDOC_STATE.input_files: the input's name, or "-" as
     -- for pandoc's standard input, in place of the file holding it, while the filter runs. (A URL is then also what

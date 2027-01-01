@@ -222,7 +222,9 @@ names it gave them, at every level, so the writer and `--extract-media` find
 them; and a file is read once in a conversion, however many elements include
 it, and parsed once for each format it is read as: every include of it sees
 the same content, or fails for the same reason. Nothing read is kept from
-one conversion to the next. Its specification (`SPEC.md` there, version 0.1)
+one conversion to the next. A file that isn't UTF-8 is read with `encoding="GBK"`
+on the element, by any name that the system knows (its `iconv`; on Windows
+its code pages). Its specification (`SPEC.md` there, version 0.1)
 is the contract, and its cases run in this repository's CI against the step
 built in (`test/panclude.mjs`, natively and in libpandoc.wasm), as do random
 documents against the Lua filter (`test/panclude-compare.py`). Under stock
@@ -271,7 +273,7 @@ named in its entry: `"panclude"` alone has none, and every include fails
 name the step, `"filters": ["panclude"]` (and `"citeproc"`, no other
 filter, nor roots of their own): it then reads only inside the roots the
 host gives, `"untrusted": {"panclude-roots": [...]}`, and without them
-nothing. So a host gives code it doesn't trust exactly the directories it
+nothing (and `encoding` is refused). So a host gives code it doesn't trust exactly the directories it
 may include from, and that code's filters, run after the step, need no
 files at all: a wasm filter given no directory sees the content. **In
 libpandoc.wasm** (the bindings' directory sandbox) the step is the same,
