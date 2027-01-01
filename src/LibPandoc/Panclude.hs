@@ -61,7 +61,8 @@ import qualified Data.ByteString.Unsafe as BU
 import Data.Char (isAlphaNum, isAscii, isAsciiLower, isAsciiUpper, isDigit)
 import Data.Data (Data, gmapM)
 import Data.Foldable (toList)
-import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
+import Data.Int (Int64)
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (isPrefixOf)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isJust, isNothing)
@@ -69,6 +70,7 @@ import Data.Monoid (Any (..))
 import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
+import qualified Data.Text.Unsafe as TU
 import Data.Typeable (cast)
 import Foreign (Ptr, alloca, peek)
 import Foreign.C (CChar, CInt (..), CSize (..), CString)
@@ -192,6 +194,14 @@ directories what v = case Aeson.fromJSON v of
 maxDepth :: Int
 maxDepth = 32
 
+-- | How many bytes files included before may add to a conversion in all,
+-- and what each such include counts for at least (SPEC.md, "A file included
+-- again"): files that each include the next twice double at each level, so
+-- a few lines could ask for any amount of memory and time.
+maxAgain, leastAgain :: Int64
+maxAgain = 20000000
+leastAgain = 2000
+
 -- | Where the elements of one file are.
 data Ctx = Ctx
   { ctxName  :: T.Text          -- ^ the file, in messages
@@ -216,6 +226,7 @@ data Env = Env
   , envTabs   :: Int          -- ^ the tab stop; 0: tabs are kept
   , envRead   :: T.Text -> IO (Maybe (ReaderOptions -> T.Text -> IO (Maybe Pandoc)))
   , envFiles  :: IORef Files
+  , envAgain  :: IORef Int64  -- ^ what files included before have added
   , envUntrusted :: Bool
   }
 
@@ -229,19 +240,29 @@ type Files = Map.Map FilePath Entry
 -- reason there is none, by encoding (the same for every element naming
 -- both); and the documents read from it, by encoding and format (Nothing:
 -- pandoc can't read it as that), as the reader gave them, their own
--- includes not done.
+-- includes not done; and whether it was included.
 data Entry = Entry
   { entryBytes     :: Either T.Text B.ByteString
-  , entryTexts     :: Map.Map Encoding (Either T.Text T.Text)
+  , entryIncluded  :: Bool
+  , entryTexts     :: Map.Map Encoding (Either T.Text Lined)
   , entryDocuments :: Map.Map (Encoding, T.Text) (Maybe Parsed)
   }
 
 -- | The @encoding@ an element names; Nothing: UTF-8.
 type Encoding = Maybe T.Text
 
--- | A document's blocks, and the names of the media its reader put in the
--- media bag.
-data Parsed = Parsed [Block] (Set.Set T.Text)
+-- | A text and, found when first asked for, its lines: many elements may each
+-- take a few lines of one large file. (The final newline ends the last
+-- line: an empty file has none.)
+data Lined = Lined T.Text [T.Text]
+
+-- | A document's blocks, the names of the media its reader put in the
+-- media bag, and, found when first asked for, how many bytes its tree is as
+-- pandoc's JSON: what it takes, without the images that a notebook holds.
+data Parsed = Parsed [Block] (Set.Set T.Text) Int64
+
+parsedOf :: Set.Set T.Text -> [Block] -> Parsed
+parsedOf media blocks = Parsed blocks media (BL.length (Aeson.encode (Pandoc nullMeta blocks)))
 
 -- | A file an element names.
 data Located = Located
@@ -261,8 +282,9 @@ panclude cfg doc = do
     Just rs -> mapM root rs
   -- (this call's own: what it reads is kept until it returns, no longer)
   files <- liftIO (newIORef Map.empty)
+  again <- liftIO (newIORef 0)
   let tabs = if cfgKeepTabs cfg then 0 else readerTabStop (cfgReader cfg)
-      env = Env roots (cfgFormat cfg) (cfgReader cfg) tabs (cfgRead cfg) files (cfgUntrusted cfg)
+      env = Env roots (cfgFormat cfg) (cfgReader cfg) tabs (cfgRead cfg) files again (cfgUntrusted cfg)
   if hasIncludes doc then expand env ctx doc else pure doc
 
 -- | A root given: absolute, links resolved; one that isn't a directory is
@@ -376,8 +398,10 @@ includeCode env ctx attr@(ident, classes, kvs) own path = do
     opts <- either throwError pure (codeOptions kvs)
     enc <- encodingOf env kvs
     file <- locate env ctx path
-    text <- fileText env file enc
-    (,) opts <$> either throwError pure (selectLines opts text)
+    Lined _ ls <- fileText env file enc
+    selected <- either throwError pure (selectLines opts ls)
+    countAgain env file (sum [fromIntegral (TU.lengthWord8 l) + 1 | l <- selected])
+    pure (opts, map (undent opts) selected)
   case r of
     Left reason -> CodeBlock (failed ctx attr) own <$ warn ctx path reason
     Right (opts, ls) ->
@@ -415,22 +439,22 @@ codeOptions kvs = do
           Just n | n >= 1 -> Right (Just n)
           _ -> Left (written <> "=\"" <> t <> "\" is not a whole number from 1")
 
--- | The lines a code block's options select, dedented.
-selectLines :: CodeOptions -> T.Text -> Either T.Text [T.Text]
-selectLines opts text
+-- | The lines a code block's options select.
+selectLines :: CodeOptions -> [T.Text] -> Either T.Text [T.Text]
+selectLines opts ls
   | (isJust (startLine opts) || isJust (endLine opts)) && first > final =
       Left ("the range selects none of the file's " <> tshow n <> " lines")
-  | otherwise = Right $ map undent $
+  | otherwise = Right $
       take (fromInteger (final - first + 1)) (drop (fromInteger (first - 1)) ls)
   where
-    -- (the final newline ends the last line: an empty file has none)
-    ls = T.lines text
     n = toInteger (length ls)
     first = fromMaybe 1 (startLine opts)
     final = min n (fromMaybe n (endLine opts))
-    undent l = case dedent opts of
-      Nothing -> l
-      Just d -> T.drop (fromInteger (min d (toInteger (T.length (T.takeWhile (== ' ') l))))) l
+
+undent :: CodeOptions -> T.Text -> T.Text
+undent opts l = case dedent opts of
+  Nothing -> l
+  Just d -> T.drop (fromInteger (min d (toInteger (T.length (T.takeWhile (== ' ') l))))) l
 
 -- | A whole number in one to nine decimal digits; a minus sign only if
 -- @negative@.
@@ -485,13 +509,15 @@ includeDocument env ctx kvs path = do
     file <- locate env ctx path
     when (real file `Set.member` ctxChain ctx) $
       throwError "a cycle: the file is already being included"
-    text <- fileText env file enc
+    Lined text _ <- fileText env file enc
     let fmt = readerFormat env (lookup "format" kvs) path
     parsed <- lift (fileDocument env file enc fmt text)
-    maybe (throwError ("pandoc cannot read it as \"" <> fmt <> "\"")) (pure . (,,) file shift) parsed
+    doc@(Parsed _ _ size) <- maybe (throwError ("pandoc cannot read it as \"" <> fmt <> "\"")) pure parsed
+    countAgain env file size
+    pure (file, shift, doc)
   case r of
     Left reason -> Nothing <$ warn ctx path reason
-    Right (file, shift, Parsed blocks brought) -> do
+    Right (file, shift, Parsed blocks brought _) -> do
       let inner = Ctx (T.pack (opened file)) (takeDirectory (opened file)) (Just (realDir file))
                       (ctxDepth ctx + 1) (Set.insert (real file) (ctxChain ctx))
                       (innerPrefix (ctxPrefix ctx) path) brought
@@ -531,7 +557,7 @@ readDocument ropts fmt text = do
   -- (the union is the left one's where both have a name)
   setMediaBag (brought <> held)
   let names = Set.fromList [T.pack name | (name, _, _) <- mediaDirectory brought]
-  pure (flip Parsed names <$> blocks)
+  pure (parsedOf names <$> blocks)
   where
     reading = do
       (reader, exts) <- getReader =<< parseFlavoredFormat fmt
@@ -645,19 +671,34 @@ fileEntry env file = liftIO $ do
     Just entry -> pure entry
     Nothing -> do
       bytes <- readBytes (real file)
-      let entry = Entry bytes Map.empty Map.empty
+      let entry = Entry bytes False Map.empty Map.empty
       modifyIORef' (envFiles env) (Map.insert (real file) entry)
       pure entry
 
+-- | A file is included, which adds this many bytes: the first time they
+-- count nothing; then they are counted, or too many.
+countAgain :: MonadIO m => Env -> Located -> Int64 -> ExceptT T.Text m ()
+countAgain env file size = do
+  entry <- fileEntry env file
+  if entryIncluded entry
+    then do
+      before <- liftIO (readIORef (envAgain env))
+      -- (the size is not looked at where nothing is left)
+      when (before + leastAgain > maxAgain || before + size > maxAgain) $
+        throwError "too much is included again"
+      liftIO $ writeIORef (envAgain env) $! before + max leastAgain size
+    else liftIO $ modifyIORef' (envFiles env) $
+      Map.adjust (\e -> e { entryIncluded = True }) (real file)
+
 -- | Its text, decoded once for each encoding, or the reason there is none.
-fileText :: MonadIO m => Env -> Located -> Encoding -> ExceptT T.Text m T.Text
+fileText :: MonadIO m => Env -> Located -> Encoding -> ExceptT T.Text m Lined
 fileText env file enc = do
   entry <- fileEntry env file
   bytes <- either throwError pure (entryBytes entry)
   either throwError pure =<< case Map.lookup enc (entryTexts entry) of
     Just text -> pure text
     Nothing -> liftIO $ do
-      text <- textOf enc bytes
+      text <- fmap (\t -> Lined t (T.lines t)) <$> textOf enc bytes
       modifyIORef' (envFiles env) $ flip Map.adjust (real file) $ \e ->
         e { entryTexts = Map.insert enc text (entryTexts e) }
       pure text
@@ -673,7 +714,7 @@ fileDocument env file enc fmt tabbed = do
     Nothing -> do
       own <- liftIO (envRead env fmt)
       parsed <- case own of
-        Just reader -> liftIO $ fmap (\(Pandoc _ blocks) -> Parsed blocks mempty) <$>
+        Just reader -> liftIO $ fmap (\(Pandoc _ blocks) -> parsedOf mempty blocks) <$>
           reader (envReader env) { readerStandalone = False } text
         Nothing -> readDocument (envReader env) (fromMaybe fmt (T.stripPrefix "pandoc:" fmt)) text
       liftIO $ modifyIORef' (envFiles env) $ flip Map.adjust (real file) $ \e ->

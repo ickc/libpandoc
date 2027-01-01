@@ -464,6 +464,56 @@ int main(void)
     }
 #endif
 
+    /* what is included again is bounded: files that each include the next
+     * twice (2^24 of the last) end, for an untrusted document too; one file
+     * taken many times is stopped, as a document and as text; and a hundred
+     * pieces of one large file are all taken */
+    {
+#define AGAIN "too much is included again"
+        char name[64], text[256];
+        for (int i = 0; i <= 24; i++) {
+            snprintf(name, sizeof name, "pcl/in/d%d.md", i);
+            snprintf(text, sizeof text, i == 24 ? "x\n" : DIV("d%d.md") DIV("d%d.md"), i + 1, i + 1);
+            write_file(name, text);
+        }
+        const char *opts[] = {
+            "{\"to\": \"html\", \"filters\": [{\"type\": \"panclude\", \"roots\": [\"pcl/in\"]}]}",
+            "{\"to\": \"html\", \"filters\": [\"panclude\"], \"untrusted\": {\"panclude-roots\": [\"pcl/in\"]}}" };
+        for (int i = 0; i < 2; i++) {
+            r = convert(opts[i], DIV("pcl/in/d0.md"));
+            show(r);
+            check(r && r->status == 0 && r->output_len < 20000000 && has(r->log, AGAIN),
+                  i ? "files that double are stopped, untrusted" : "files that double are stopped");
+            pandoc_result_free(r);
+        }
+        for (int i = 0; i <= 24; i++) {
+            snprintf(name, sizeof name, "pcl/in/d%d.md", i);
+            remove(name);
+        }
+        size_t size = 200000;
+        char *large = malloc(size + 1), *doc = malloc(400 * 80 + 1);
+        for (size_t i = 0; i < size; i++) large[i] = "a *b* c d\n"[i % 10];
+        large[size] = 0;
+        write_file("pcl/in/large.md", large);
+        const char *each[] = { DIV("pcl/in/large.md"), INC("pcl/in/large.md"),
+            "```{include=\"pcl/in/large.md\" startLine=11 endLine=20}\n```\n\n" };
+        for (int i = 0; i < 3; i++) {
+            doc[0] = 0;
+            for (int n = 0, at = 0; n < (i == 2 ? 100 : 200); n++) at += sprintf(doc + at, "%s", each[i]);
+            r = convert(opts[0], doc);
+            show(r);
+            /* (a warning names its reason twice, its type once) */
+            int refused = has(r ? r->log : NULL, AGAIN) ? count(r->log, "\"ScriptingWarning\"") : 0;
+            check(r && r->status == 0 && (i == 2 ? refused == 0 : refused > 50 && refused < 200),
+                  i == 2 ? "a hundred pieces of one file are all taken"
+                  : i ? "one file many times is stopped, as text" : "one file many times is stopped, as a document");
+            pandoc_result_free(r);
+        }
+        remove("pcl/in/large.md");
+        free(large);
+        free(doc);
+    }
+
     /* an included notebook's media are in the conversion's media bag under
      * the names its reader gave them, which are left as they are (1.17):
      * --extract-media writes them, and the image names the file written */
