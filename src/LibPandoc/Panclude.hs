@@ -1,4 +1,5 @@
 {-# LANGUAGE FlexibleContexts     #-}
+{-# LANGUAGE ForeignFunctionInterface #-}
 {-# LANGUAGE LambdaCase          #-}
 {-# LANGUAGE OverloadedStrings   #-}
 {-# LANGUAGE RankNTypes          #-}
@@ -17,8 +18,8 @@ paragraph, which includes the file. With what a Lua filter can't do: it
 reads only inside its /roots/, directories judged after symbolic links are
 resolved, and knows the main reader exactly.
 
-A file is read once in a conversion (one call of 'panclude'), and parsed
-once for each format it is read as: what was read is kept in the call's own
+A file is read once in a conversion (one call of 'panclude'), decoded once
+for each encoding named, and parsed once for each format it is read as: what was read is kept in the call's own
 'Files', looked up only after the roots are checked for the element, by
 the file's path with its links resolved, and gone when the call returns.
 
@@ -56,7 +57,8 @@ import qualified Data.Aeson.Key as K
 import qualified Data.Aeson.KeyMap as KM
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Lazy as BL
-import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
+import qualified Data.ByteString.Unsafe as BU
+import Data.Char (isAlphaNum, isAscii, isAsciiLower, isAsciiUpper, isDigit)
 import Data.Data (Data, gmapM)
 import Data.Foldable (toList)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
@@ -68,6 +70,8 @@ import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Typeable (cast)
+import Foreign (Ptr, alloca, peek)
+import Foreign.C (CChar, CInt (..), CSize (..), CString)
 import System.Directory (doesDirectoryExist, getSymbolicLinkTarget, makeAbsolute)
 import System.FilePath (hasTrailingPathSeparator, isAbsolute, joinPath, normalise, pathSeparator,
                         splitDirectories, takeDirectory, takeDrive, (</>))
@@ -99,6 +103,8 @@ data Config = Config
   , cfgRead     :: T.Text -> IO (Maybe (ReaderOptions -> T.Text -> IO (Maybe Pandoc)))
     -- ^ the reader of a format that isn't pandoc's own (one the caller
     -- registered), by its name: it reads the text alone, no file
+  , cfgUntrusted :: Bool
+    -- ^ whether the document isn't trusted: it then names no @encoding@
   }
 
 -- | The main document: where relative paths start.
@@ -210,6 +216,7 @@ data Env = Env
   , envTabs   :: Int          -- ^ the tab stop; 0: tabs are kept
   , envRead   :: T.Text -> IO (Maybe (ReaderOptions -> T.Text -> IO (Maybe Pandoc)))
   , envFiles  :: IORef Files
+  , envUntrusted :: Bool
   }
 
 -- | What this conversion has read, by the file's path, absolute, links
@@ -218,14 +225,19 @@ data Env = Env
 -- conversion to the next.
 type Files = Map.Map FilePath Entry
 
--- | A file read: its text or the reason there is none (the same for every
--- element naming it), and the documents read from it, by format (Nothing:
+-- | A file read: its bytes or the reason there are none; its text, or the
+-- reason there is none, by encoding (the same for every element naming
+-- both); and the documents read from it, by encoding and format (Nothing:
 -- pandoc can't read it as that), as the reader gave them, their own
 -- includes not done.
 data Entry = Entry
-  { entryText      :: Either T.Text T.Text
-  , entryDocuments :: Map.Map T.Text (Maybe Parsed)
+  { entryBytes     :: Either T.Text B.ByteString
+  , entryTexts     :: Map.Map Encoding (Either T.Text T.Text)
+  , entryDocuments :: Map.Map (Encoding, T.Text) (Maybe Parsed)
   }
+
+-- | The @encoding@ an element names; Nothing: UTF-8.
+type Encoding = Maybe T.Text
 
 -- | A document's blocks, and the names of the media its reader put in the
 -- media bag.
@@ -250,7 +262,7 @@ panclude cfg doc = do
   -- (this call's own: what it reads is kept until it returns, no longer)
   files <- liftIO (newIORef Map.empty)
   let tabs = if cfgKeepTabs cfg then 0 else readerTabStop (cfgReader cfg)
-      env = Env roots (cfgFormat cfg) (cfgReader cfg) tabs (cfgRead cfg) files
+      env = Env roots (cfgFormat cfg) (cfgReader cfg) tabs (cfgRead cfg) files (cfgUntrusted cfg)
   if hasIncludes doc then expand env ctx doc else pure doc
 
 -- | A root given: absolute, links resolved; one that isn't a directory is
@@ -287,7 +299,7 @@ hasIncludes = getAny . query (Any . isInclude)
     includes (_, _, kvs) = isJust (lookup "include" kvs)
 
 -- | A paragraph ('Para' or 'Plain') whose only inline is an image with
--- @include@: the path; the paragraph with the image without the three
+-- @include@: the path; the paragraph with the image without the
 -- attributes a div's include reads; and those, the div's.
 loneImage :: Block -> Maybe (T.Text, Block, [(T.Text, T.Text)])
 loneImage = \case
@@ -304,7 +316,7 @@ loneImage = \case
 
 -- | The attributes a div's include reads, and consumes.
 divAttributes :: [T.Text]
-divAttributes = ["include", "format", "shift-heading-level-by"]
+divAttributes = ["include", "format", "shift-heading-level-by", "encoding"]
 
 -- | Top down, so that included content, already done, isn't walked
 -- again; a div's own blocks are walked as any others, after its include,
@@ -362,8 +374,9 @@ includeCode :: (PandocMonad m, MonadIO m)
 includeCode env ctx attr@(ident, classes, kvs) own path = do
   r <- runExceptT $ do
     opts <- either throwError pure (codeOptions kvs)
+    enc <- encodingOf env kvs
     file <- locate env ctx path
-    text <- fileText env file
+    text <- fileText env file enc
     (,) opts <$> either throwError pure (selectLines opts text)
   case r of
     Left reason -> CodeBlock (failed ctx attr) own <$ warn ctx path reason
@@ -378,7 +391,7 @@ includeCode env ctx attr@(ident, classes, kvs) own path = do
     -- startFrom: the source's numbers, when the file's lines are the
     -- block's first
     kept opts =
-      [kv | kv@(k, _) <- kvs, k `notElem` ["include", "startLine", "endLine", "start-line", "end-line", "dedent"]]
+      [kv | kv@(k, _) <- kvs, k `notElem` ["include", "startLine", "endLine", "start-line", "end-line", "dedent", "encoding"]]
       ++ [("startFrom", tshow s) | Just s <- [startLine opts], T.null own, isNothing (lookup "startFrom" kvs)]
 
 -- | The attributes the step reads from a code block, checked: both
@@ -468,12 +481,13 @@ includeDocument env ctx kvs path = do
       Nothing -> pure 0
       Just t -> maybe (throwError ("shift-heading-level-by=\"" <> t <> "\" is not a whole number"))
                       pure (whole True t)
+    enc <- encodingOf env kvs
     file <- locate env ctx path
     when (real file `Set.member` ctxChain ctx) $
       throwError "a cycle: the file is already being included"
-    text <- fileText env file
+    text <- fileText env file enc
     let fmt = readerFormat env (lookup "format" kvs) path
-    parsed <- lift (fileDocument env file fmt text)
+    parsed <- lift (fileDocument env file enc fmt text)
     maybe (throwError ("pandoc cannot read it as \"" <> fmt <> "\"")) (pure . (,,) file shift) parsed
   case r of
     Left reason -> Nothing <$ warn ctx path reason
@@ -630,21 +644,31 @@ fileEntry env file = liftIO $ do
   case Map.lookup (real file) files of
     Just entry -> pure entry
     Nothing -> do
-      text <- readText (real file)
-      let entry = Entry text Map.empty
+      bytes <- readBytes (real file)
+      let entry = Entry bytes Map.empty Map.empty
       modifyIORef' (envFiles env) (Map.insert (real file) entry)
       pure entry
 
--- | Its text, or the reason there is none.
-fileText :: MonadIO m => Env -> Located -> ExceptT T.Text m T.Text
-fileText env file = either throwError pure . entryText =<< fileEntry env file
+-- | Its text, decoded once for each encoding, or the reason there is none.
+fileText :: MonadIO m => Env -> Located -> Encoding -> ExceptT T.Text m T.Text
+fileText env file enc = do
+  entry <- fileEntry env file
+  bytes <- either throwError pure (entryBytes entry)
+  either throwError pure =<< case Map.lookup enc (entryTexts entry) of
+    Just text -> pure text
+    Nothing -> liftIO $ do
+      text <- textOf enc bytes
+      modifyIORef' (envFiles env) $ flip Map.adjust (real file) $ \e ->
+        e { entryTexts = Map.insert enc text (entryTexts e) }
+      pure text
 
 -- | The document read from its text as a format, read once in a
 -- conversion, as the text is. Nothing when pandoc can't read it.
-fileDocument :: (PandocMonad m, MonadIO m) => Env -> Located -> T.Text -> T.Text -> m (Maybe Parsed)
-fileDocument env file fmt tabbed = do
+fileDocument :: (PandocMonad m, MonadIO m)
+             => Env -> Located -> Encoding -> T.Text -> T.Text -> m (Maybe Parsed)
+fileDocument env file enc fmt tabbed = do
   entry <- fileEntry env file
-  case Map.lookup fmt (entryDocuments entry) of
+  case Map.lookup (enc, fmt) (entryDocuments entry) of
     Just parsed -> pure parsed
     Nothing -> do
       own <- liftIO (envRead env fmt)
@@ -653,7 +677,7 @@ fileDocument env file fmt tabbed = do
           reader (envReader env) { readerStandalone = False } text
         Nothing -> readDocument (envReader env) (fromMaybe fmt (T.stripPrefix "pandoc:" fmt)) text
       liftIO $ modifyIORef' (envFiles env) $ flip Map.adjust (real file) $ \e ->
-        e { entryDocuments = Map.insert fmt parsed (entryDocuments e) }
+        e { entryDocuments = Map.insert (enc, fmt) parsed (entryDocuments e) }
       pure parsed
   where
     -- its tabs made spaces as pandoc makes the main document's, but for the
@@ -665,18 +689,50 @@ fileDocument env file fmt tabbed = do
                 | otherwise = line
     name = T.takeWhile (`notElem` ("+-" :: String)) (fromMaybe fmt (T.stripPrefix "pandoc:" fmt))
 
--- | A file's text: UTF-8 checked, a byte order mark dropped, line endings
--- as @\\n@. The reason when it can't be had: a few fixed phrases, never
--- the system's message.
-readText :: FilePath -> IO (Either T.Text T.Text)
-readText f = do
-  r <- try (B.readFile f)
-  pure $! case r of
-    Left e | isDoesNotExistError e -> Left "not found"
-           | otherwise -> Left "cannot be read"
-    Right bytes -> case TE.decodeUtf8' bytes of
-      Left _ -> Left "not UTF-8"
-      Right text -> Right $! T.replace "\r" "\n" $ T.replace "\r\n" "\n" $ fromMaybe text (T.stripPrefix "\xFEFF" text)
+-- | A file's bytes. The reason when they can't be had: a few fixed phrases,
+-- never the system's message.
+readBytes :: FilePath -> IO (Either T.Text B.ByteString)
+readBytes f = either (Left . reason) Right <$> try (B.readFile f)
+  where
+    reason e | isDoesNotExistError e = "not found"
+             | otherwise = "cannot be read"
+
+-- | The @encoding@ among an element's attributes, if it may have one. Which
+-- names there are is the system's, but not iconv's suffixes (@//IGNORE@).
+encodingOf :: Monad m => Env -> [(T.Text, T.Text)] -> ExceptT T.Text m Encoding
+encodingOf env kvs = case lookup "encoding" kvs of
+  Just _ | envUntrusted env -> throwError "encoding is not for an untrusted document"
+  Just name | not (isName name) -> throwError ("encoding=\"" <> name <> "\" is not the name of an encoding")
+  enc -> pure enc
+  where
+    isName t = maybe False (alphaNum . fst) (T.uncons t)
+      && T.all (\c -> alphaNum c || c `elem` ("._:-" :: String)) t
+    alphaNum c = isAscii c && isAlphaNum c
+
+-- | A file's text: UTF-8 checked, or in the encoding named, a byte order
+-- mark dropped, line endings as @\\n@; or the reason there is none.
+textOf :: Encoding -> B.ByteString -> IO (Either T.Text T.Text)
+textOf enc bytes = do
+  utf8 <- maybe (pure (Just bytes)) (`decode` bytes) enc
+  pure $! case TE.decodeUtf8' <$> utf8 of
+    Just (Right text) -> Right $! T.replace "\r" "\n" $ T.replace "\r\n" "\n" $ fromMaybe text (T.stripPrefix "\xFEFF" text)
+    _ -> Left (maybe "not UTF-8" (\name -> "cannot be decoded as \"" <> name <> "\"") enc)
+
+-- | Bytes in an encoding that the system knows, as UTF-8 (cbits/decode.c).
+-- Nothing: it doesn't know the name, or the bytes aren't in the encoding.
+decode :: T.Text -> B.ByteString -> IO (Maybe B.ByteString)
+decode name bytes =
+  B.useAsCString (TE.encodeUtf8 name) $ \cname ->
+  BU.unsafeUseAsCStringLen bytes $ \(from, len) ->
+  alloca $ \out -> alloca $ \outLen -> do
+    failed <- c_decode cname from (fromIntegral len) out outLen
+    if failed /= 0 then pure Nothing else do
+      to <- peek out
+      n <- peek outLen
+      Just <$> BU.unsafePackMallocCStringLen (to, fromIntegral n)
+
+foreign import ccall safe "libpandoc_decode"
+  c_decode :: CString -> Ptr CChar -> CSize -> Ptr (Ptr CChar) -> Ptr CSize -> IO CInt
 
 -- | An absolute path with its symbolic links resolved, as realpath does,
 -- part by part (so that it works where the system's realpath can't see

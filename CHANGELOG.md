@@ -23,6 +23,11 @@ names the pandoc it embeds.
 - A bundler for browsers takes `wasm/wasm-filter.mjs` as it is: the
   `node-dir.mjs` it imports in Node imports no `node:` module (it asks the
   process for them), so no bundler's setting has to leave it out.
+- The include step reads a file that is not UTF-8:
+  `include="old.csv" encoding="GBK"`, by any name that the system knows (its
+  `iconv`; on Windows its code pages). Untrusted options refuse the
+  attribute. (Beside an `include`, an `encoding` was kept on the element; it
+  is now read and removed.)
 - A wasm filter (`wasm/node-dir.mjs`), and pandoc in Pyodide
   (`wasm/emscripten-fs.mjs`), asking for what a symbolic link leads to are
   given that, not the link.

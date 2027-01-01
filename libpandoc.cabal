@@ -50,6 +50,11 @@ library
                     LibPandoc.Query
                     LibPandoc.Untrusted
                     LibPandoc.WriterOptions
+  -- (on its own: it refers to no export)
+  c-sources:        cbits/decode.c
+  -- iconv, which macOS has outside its libc
+  if os(darwin)
+    extra-libraries: iconv
 
 foreign-library pandoc
   import:           deps
